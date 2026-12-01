@@ -34,7 +34,7 @@ export interface AppSettings {
   // 文档渲染区
   pageWidthMode: PageWidthMode;
   proseFontFamily: FontFamilyPreset;
-  proseFontSize: number; // 13..24 (px)
+  proseFontSize: number; // 6..32 (px)
   proseLineHeight: number; // 1.4..2.1
   showBlockLineBadge: boolean; // 悬停显示源码行号 Lx
   showHeadingAnchor: boolean; // 标题悬停显示 # 锚点复制
@@ -186,7 +186,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
   pageWidthMode: 'comfortable',
   proseFontFamily: 'sans',
-  proseFontSize: 16,
+  proseFontSize: 12,
   proseLineHeight: 1.75,
   showBlockLineBadge: true,
   showHeadingAnchor: true,
@@ -249,7 +249,7 @@ export function loadSettings(): AppSettings {
         ['sans', 'serif', 'system'],
         DEFAULT_SETTINGS.proseFontFamily,
       ),
-      proseFontSize: clampNumber(parsed.proseFontSize, 13, 24, DEFAULT_SETTINGS.proseFontSize),
+      proseFontSize: clampNumber(parsed.proseFontSize, 6, 32, DEFAULT_SETTINGS.proseFontSize),
       proseLineHeight: clampNumber(parsed.proseLineHeight, 1.4, 2.1, DEFAULT_SETTINGS.proseLineHeight),
       showBlockLineBadge: Boolean(parsed.showBlockLineBadge ?? DEFAULT_SETTINGS.showBlockLineBadge),
       showHeadingAnchor: Boolean(parsed.showHeadingAnchor ?? DEFAULT_SETTINGS.showHeadingAnchor),

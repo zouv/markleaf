@@ -8,6 +8,7 @@ import {
   openFileDirectory,
   pickMarkdownFile,
   renderMarkdown,
+  revealMainWindow,
   saveMarkdownDialog,
   saveMarkdownFile,
   setSingleWindowMode,
@@ -126,6 +127,8 @@ export function App() {
   const [tableHover, setTableHover] = useState<{ rows: number; cols: number }>({ rows: 3, cols: 4 });
   const [alertMenuOpen, setAlertMenuOpen] = useState<boolean>(false);
   const [statsTipOpen, setStatsTipOpen] = useState<boolean>(false);
+  // 首屏（含打开文档或欢迎页）渲染提交后置为 true，用于显示隐藏启动的主窗口
+  const [bootstrapSettled, setBootstrapSettled] = useState<boolean>(false);
 
   // 内置图片灯箱状态
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; scale: number } | null>(null);
@@ -133,12 +136,15 @@ export function App() {
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const readerRef = useRef<HTMLElement | null>(null);
+  const tocRef = useRef<HTMLElement | null>(null);
+  const readerScrollFrameRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const lastPageWidthRef = useRef<PageWidthMode>('comfortable');
   const openPathInTabRef = useRef<(path: string) => Promise<void>>(async () => {});
   const drainPendingRef = useRef<() => Promise<void>>(async () => {});
   const bootstrapDoneRef = useRef(false);
+  const windowRevealedRef = useRef(false);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -261,15 +267,24 @@ export function App() {
         // 首屏渲染失败时保持欢迎页
       })
       .finally(() => {
-        if (!cancelled) {
-          bootstrapDoneRef.current = true;
-          void drainPendingRef.current();
-        }
+        if (cancelled) return;
+        bootstrapDoneRef.current = true;
+        setBootstrapSettled(true);
+        void drainPendingRef.current();
       });
     return () => {
       cancelled = true;
     };
   }, [sessionToTabState, updateTabById]);
+
+  // 首屏内容已提交到 DOM 后再显示主窗口（tauri.conf.json 中配置为隐藏启动）
+  useEffect(() => {
+    if (!bootstrapSettled || windowRevealedRef.current) return;
+    windowRevealedRef.current = true;
+    void revealMainWindow().catch(() => {
+      // 浏览器预览环境或窗口已显示时忽略
+    });
+  }, [bootstrapSettled]);
 
   // 持久化已打开的磁盘文件路径列表
   useEffect(() => {
@@ -452,6 +467,21 @@ export function App() {
       (firstMatch as HTMLElement).scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [searchQuery, activeTab?.html]);
+
+  // 大纲选中项始终滚入右侧大纲可视区，阅读区滚动时大纲自动跟随
+  useEffect(() => {
+    const nav = tocRef.current;
+    if (!nav) return;
+    const activeItem = nav.querySelector<HTMLElement>('.ml-toc-item.is-active');
+    if (!activeItem) return;
+    const navRect = nav.getBoundingClientRect();
+    const itemRect = activeItem.getBoundingClientRect();
+    if (itemRect.top < navRect.top) {
+      nav.scrollTop -= navRect.top - itemRect.top + 8;
+    } else if (itemRect.bottom > navRect.bottom) {
+      nav.scrollTop += itemRect.bottom - navRect.bottom + 8;
+    }
+  }, [activeTab?.activeLine, activeTab?.id, rightOpen]);
 
   // 关闭外部下拉菜单
   useEffect(() => {
@@ -805,6 +835,35 @@ export function App() {
     },
     [activeTab, viewMode, updateTabById, settings.editorFontSize, settings.editorLineHeight],
   );
+
+  // 阅读区滚动：按视口顶部命中的最近标题同步大纲选中；滚动帧节流避免高频 setState
+  const handleReaderScroll = useCallback(() => {
+    if (readerScrollFrameRef.current !== null) return;
+    readerScrollFrameRef.current = window.requestAnimationFrame(() => {
+      readerScrollFrameRef.current = null;
+      const container = readerRef.current;
+      if (!container || !activeTab || activeTab.toc.length === 0) return;
+      const threshold = container.getBoundingClientRect().top + 32;
+      let currentLine = container.scrollTop <= 2 ? activeTab.toc[0].line : 0;
+      for (const item of activeTab.toc) {
+        const heading = document.getElementById(item.id);
+        if (!heading || !container.contains(heading)) continue;
+        if (heading.getBoundingClientRect().top > threshold) break;
+        currentLine = item.line;
+      }
+      if (currentLine > 0 && currentLine !== activeTab.activeLine) {
+        updateTabById(activeTab.id, (prev) => ({ ...prev, activeLine: currentLine }));
+      }
+    });
+  }, [activeTab, updateTabById]);
+
+  useEffect(() => {
+    return () => {
+      if (readerScrollFrameRef.current !== null) {
+        window.cancelAnimationFrame(readerScrollFrameRef.current);
+      }
+    };
+  }, []);
 
   // 阅读区点击与双击事件代理：复选框原位切换 + 标题锚点复制 + 图片灯箱 + 双击段落跳源码行
   const handleReaderClick = useCallback(
@@ -1693,6 +1752,7 @@ export function App() {
             <section
               ref={readerRef}
               className={`ml-reader-pane ${settings.pageWidthMode === 'full' ? 'is-full' : ''}`}
+              onScroll={handleReaderScroll}
               onClick={(e) => void handleReaderClick(e)}
               onDoubleClick={handleReaderDoubleClick}
             >
@@ -1727,7 +1787,7 @@ export function App() {
               <span>文档大纲 (TOC)</span>
               <span className="ml-badge-count">{activeTab.toc.length}</span>
             </div>
-            <nav className={`ml-toc-list ${settings.wordWrapInToc ? 'is-wrapped' : ''}`}>
+            <nav ref={tocRef} className={`ml-toc-list ${settings.wordWrapInToc ? 'is-wrapped' : ''}`}>
               {activeTab.toc.length === 0 ? (
                 <div className="ml-empty-hint">当前文档暂无标题大纲</div>
               ) : (
@@ -1765,16 +1825,8 @@ export function App() {
           <span title="文件编码（保存时严格按原编码写回，不乱码）">编码: {activeTab.encoding}</span>
           <span>行 {activeTab.activeLine} / 共 {stats.lines} 行</span>
           <span>版心: {PAGE_WIDTH_MAP[settings.pageWidthMode].label}</span>
-          {stats.tasksTotal > 0 && (
-            <span className="ml-task-stat">
-              任务进度: {stats.tasksDone}/{stats.tasksTotal}
-            </span>
-          )}
         </div>
         <div className="ml-status-right">
-          {viewMode === 'read' && (
-            <span className="ml-status-tip">💡 双击任意段落精准跳至对应源码行 · 点击任务框直接写回</span>
-          )}
           <div
             className="ml-stats-status-wrap"
             onMouseEnter={() => setStatsTipOpen(true)}
@@ -1814,14 +1866,6 @@ export function App() {
                   <span>总行数 (Lines)</span>
                   <strong>{stats.lines}</strong>
                 </div>
-                {stats.tasksTotal > 0 && (
-                  <div className="ml-stats-popover-row">
-                    <span>任务列表完成度</span>
-                    <strong>
-                      {stats.tasksDone} / {stats.tasksTotal}
-                    </strong>
-                  </div>
-                )}
               </div>
             )}
           </div>

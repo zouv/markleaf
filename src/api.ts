@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export type AppInfo = {
   name: string;
@@ -71,6 +72,15 @@ export function getStartupDocument(): Promise<DocumentSession | null> {
     return Promise.resolve(null);
   }
   return invoke<DocumentSession | null>('startup_document');
+}
+
+/** 主窗口以隐藏状态启动，首屏内容绘制完成后再显示，避免白屏与尺寸跳动。 */
+export function revealMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) {
+    return Promise.resolve();
+  }
+  const win = getCurrentWindow();
+  return win.show().then(() => win.setFocus());
 }
 
 /** 把「单窗口模式」镜像到 Rust 配置目录，供之后启动的第二实例在插件回调中读取。 */

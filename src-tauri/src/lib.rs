@@ -25,6 +25,19 @@ pub fn run() {
             window_edges::install(app.handle());
             window_state::restore(app.handle());
             window_state::install(app.handle());
+            // 主窗口初始隐藏，等前端首屏绘制完成后自行 show；
+            // 这里做超时兜底，避免前端脚本异常时窗口一直不可见。
+            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                // 隐藏启动期间 WebView 用暖色纸底，避免任何一帧纯白
+                let _ = window
+                    .set_background_color(Some(tauri::utils::config::Color(246, 244, 239, 255)));
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    if !window.is_visible().unwrap_or(false) {
+                        let _ = window.show();
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

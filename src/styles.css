@@ -1333,16 +1333,6 @@ body,
   gap: 14px;
 }
 
-.ml-status-tip {
-  color: var(--ml-accent);
-  font-weight: 500;
-}
-
-.ml-task-stat {
-  color: var(--ml-accent);
-  font-weight: 600;
-}
-
 /* 模态框与双栏偏好设置弹窗 */
 .ml-modal-backdrop {
   position: fixed;

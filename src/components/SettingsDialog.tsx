@@ -337,8 +337,8 @@ export default function SettingsDialog({
                     <div className="ml-range-control">
                       <input
                         type="range"
-                        min={13}
-                        max={24}
+                        min={6}
+                        max={32}
                         step={1}
                         value={draft.proseFontSize}
                         onChange={(e) => update('proseFontSize', Number(e.target.value))}

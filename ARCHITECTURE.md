@@ -96,9 +96,10 @@ src/App.tsx (React 18 多页签读写工作台)
 | 可视化 2D 网格建表器与多格式复制（富文本/HTML/MD） | `insertGridTable` / `handleCopyRichText` | 鼠标悬停选择 M×N 行列插入 GFM 表格；使用 `ClipboardItem` 写入 `text/html` 富文本 |
 | 8 套主题与跟随系统亮暗切换 | `THEME_OPTIONS` / `effectiveTheme` | 在 `document.documentElement` 上同步 `data-theme`，CSS 变量定义在 `src/styles.css` |
 | 双击窗口四边单向铺满 | `fillWindowFromEdge` / `EDGE_FILL_THRESHOLD` / `singleFillRef` | 内层由 JS 捕获；最外层原生 resize 边框由 `window_edges.rs` 子类化后发 `window-edge-fill`；铺满时记录原始范围，用户拖动窗口（`onMoved`）恢复原尺寸，手动缩放（`onResized`）直接解除 |
-| 底部状态栏统计 Tip（点击切换单位 / 悬停明细） | `statsBadgeText` / `cycleStatsUnit` / `statsTipOpen` | 统计明细卡片已从工具栏移到右下角状态栏，`.ml-stats-popover.is-up` 向上展开 |
+| 底部状态栏统计 Tip（点击切换单位 / 悬停明细） | `statsBadgeText` / `cycleStatsUnit` / `statsTipOpen` | 统计明细卡片已从工具栏移到右下角状态栏，`.ml-stats-popover.is-up` 向上展开；状态栏不再显示任务进度与操作引导 |
 | 设置中心主题模式与排版 | `themeMode` / `setThemeMode` / `selectTheme` | 浅色 / 深色映射到 `lightTheme` / `darkTheme`，`followSystemTheme` 表示跟随系统；CSS 类为 `.ml-settings-cat`、`.ml-settings-panel`、`.ml-theme-swatch-surface` |
 | 阅读区铺满编辑区 | `toggleReaderFill` / `lastPageWidthRef` / `.ml-prose.is-full` | 工具栏「铺满」把 `pageWidthMode` 切到 `full`，再次点击恢复上次非 full 宽度；full 模式移除书页卡片边框与阅读区外边距，阅读 / 分屏都生效 |
+| 阅读区滚动同步右侧大纲 | `handleReaderScroll` / `tocRef` | 以阅读区视口顶部命中的最近标题更新 `activeLine`（rAF 节流），`.ml-toc-item.is-active` 由 `tocRef` 所在导航容器自动滚入可视区 |
 | 页签右键打开文件所在目录 | `onOpenFileDir` / `open_file_directory` | 仅 `filePath` 非空时显示；Rust 校验路径后调用系统文件管理器 |
 | 设置中心「单窗口模式」与二实例合并 | `singleWindowMode` / `drainPendingOpenDocuments` / `setSingleWindowMode` | 前端 `localStorage` 是 UI 源，变更时镜像到 Rust `preferences.json`；二实例路径经 Rust 队列 + `markleaf-open-documents` 事件排空后调 `openPathInTab` |
 
@@ -202,7 +203,7 @@ src/App.tsx (React 18 多页签读写工作台)
 - **版本号**：只在 `src-tauri/Cargo.toml` 的 `version`；`tauri.conf.json` 省略 `version`；`package.json` 固定 `0.0.0`。
 - **可执行文件名**：`tauri.conf.json` 的 `mainBinaryName` 为 `MarkLeaf`；`scripts/package.mjs` 用该名称从 `target/<profile>/MarkLeaf.exe` 收集可执行文件，打包产物与 zip 内文件名一致。
 - **App 标识**：`src-tauri/tauri.conf.json` 的 `identifier`（`dev.markleaf.app`）。
-- **无边框窗口与权限**：`tauri.conf.json` 中 `decorations: false`，`src-tauri/capabilities/default.json` 中显式声明 `core:window:allow-minimize`、`core:window:allow-toggle-maximize`、`core:window:allow-close`、`core:window:allow-start-dragging`、`core:window:allow-current-monitor`、`core:window:allow-inner-size`、`core:window:allow-outer-position`、`core:window:allow-set-size`、`core:window:allow-set-position`。
+- **无边框窗口与权限**：`tauri.conf.json` 中 `decorations: false` 且 `visible: false`（首屏绘制后由前端 `show`），`src-tauri/capabilities/default.json` 中显式声明 `core:window:allow-minimize`、`core:window:allow-toggle-maximize`、`core:window:allow-close`、`core:window:allow-show`、`core:window:allow-set-focus`、`core:window:allow-start-dragging`、`core:window:allow-current-monitor`、`core:window:allow-inner-size`、`core:window:allow-outer-position`、`core:window:allow-set-size`、`core:window:allow-set-position`。
 - **单窗口模式与多开**：`lib.rs` 最先注册 `tauri-plugin-single-instance`；该设置镜像在 `app_config_dir/preferences.json`，第二实例回调按值决定合并到主窗口或重新拉起独立子进程。详见 §3.3 与 §7。
 - **出包产物**：前端在 `dist/web`（`tauri.conf.json` 的 `frontendDist` 指向 `../dist/web`）；`package` 运行 `tauri build` + `tauri build --debug`，Debug 包打成 `dist/dev/<Product>_<版本>_<平台>-unpack-debug.zip`，Release 可执行文件 / `.app` 放入 `dist/release/unpack/`，安装包放 `dist/release/`，并生成 `SHA256SUMS.txt` 与 `unpack-manifest.json`。
 - **打包事务与版本过滤**：`scripts/package.mjs` 先写 `.runtime/staging`，再用 `publishPackageSet` 原子替换 `dist/dev`、`dist/release`（失败回滚）；`collectInstallers` 只收集与 `Cargo.toml` 版本一致的安装包，避免历史版本混入。
@@ -225,6 +226,7 @@ src/App.tsx (React 18 多页签读写工作台)
 - **设置弹窗类名必须与 `SettingsDialog.tsx` 对齐**：曾出现 TSX 使用 `.ml-settings-cat` / `.ml-settings-panel` / `.ml-theme-swatch-surface`，CSS 仍是 `.ml-settings-nav-item` / `.ml-settings-content` / `.ml-theme-swatch-page`，导致左侧分类退化成默认按钮、主题预览空白；改类名时两处同步。
 - **图标构建依赖无头 Edge**：`docs/icons/_build.py` 用 Edge 渲染 SVG 后把洋红背景抠成透明；找不到 Edge 时设置 `MARKLEAF_EDGE`。PNG / ICO / ICNS 是二进制，不要改成 Git LFS 指针。
 - **窗口尺寸保存的是内容尺寸**：`window_state` 保存 `inner_size` 并跳过最大化状态；不要改成保存最大化后的 `outer_size`，否则下次启动会得到一个“看起来像最大化”的普通窗口。显示器分辨率变化时启动会 clamp 到当前工作区。
+- **主窗口必须隐藏启动、首屏就绪后再 show**：WebView2 在 HTML/CSS 与首屏内容就绪前是纯白底，若窗口创建即可见，会先闪白屏再经历 `window_state::restore` 的尺寸跳变。配置里设 `visible: false`，`App.tsx` 在 bootstrap 结束置 `bootstrapSettled`，其提交后的 effect 调 `revealMainWindow()`（`api.ts` 封装 `getCurrentWindow().show()`）；不要依赖 `requestAnimationFrame`（隐藏的 WebView2 会暂停帧回调），`lib.rs` setup 另起 3 秒兜底线程，前端异常时也能显示窗口，并给 WebView 预设暖色底避免任何一帧纯白。
 - **全宽阅读仍由 `pageWidthMode` 驱动**：`.ml-prose.is-full` 只移除书页卡片边框与阅读区外边距，实际宽度仍是 `PAGE_WIDTH_MAP.full = 100%`；不要把全宽逻辑复制到 SettingsDialog 或 CSS 的其它类。
 - **滚动条轨道保持透明**：全局滚动条使用透明 track + 主题 `--ml-border-strong` 滑块；不要给某个容器写死深色轨道底色，否则换主题后会突兀。
 - **统计明细卡片唯一入口在右下角**：工具栏不再放统计胶囊，底部 `.ml-stats-status` 悬停展开 `.ml-stats-popover.is-up`，点击切换 `statsUnit`；不要再在别处复制一份统计行。

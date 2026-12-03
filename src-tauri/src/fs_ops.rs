@@ -228,6 +228,36 @@ pub fn open_file_directory(raw_path: &str) -> Result<(), String> {
         .map_err(|e| format!("打开文件目录失败：{e}"))
 }
 
+/// 在系统默认浏览器中打开外部链接。只接受 http / https / mailto，避免把任意协议交给系统处理。
+pub fn open_external_url(raw_url: &str) -> Result<(), String> {
+    let url = raw_url.trim();
+    if url.is_empty() {
+        return Err("链接地址不能为空".to_string());
+    }
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:"))
+    {
+        return Err("仅支持打开 http(s) / mailto 链接".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    let program = "explorer";
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let program = "xdg-open";
+    #[cfg(not(any(target_os = "windows", target_os = "macos", unix)))]
+    return Err("当前平台不支持打开外部链接".to_string());
+
+    std::process::Command::new(program)
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("打开外部链接失败：{e}"))
+}
+
 /// 从一组文档参数中找出第一个存在且后缀受支持的 Markdown 路径。
 /// 相对路径按 `base_dir` 解析（第二实例回调传来的 cwd）；传 `None` 时按当前工作目录。
 pub fn extract_markdown_path_from_args<I, S>(args: I, base_dir: Option<&Path>) -> Option<String>
@@ -287,6 +317,13 @@ mod tests {
         assert!(is_markdown_extension(Path::new("README.md")));
         assert!(is_markdown_extension(Path::new("guide.MARKDOWN")));
         assert!(!is_markdown_extension(Path::new("binary.exe")));
+    }
+
+    #[test]
+    fn rejects_unsupported_external_url_schemes() {
+        assert!(open_external_url("").is_err());
+        assert!(open_external_url("file:///etc/passwd").is_err());
+        assert!(open_external_url("javascript:alert(1)").is_err());
     }
 
     #[test]

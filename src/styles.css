@@ -709,6 +709,68 @@ body,
   margin: 4px 2px;
 }
 
+/* 应用菜单的二级子菜单（最近打开） */
+.ml-submenu-anchor {
+  position: relative;
+}
+
+.ml-submenu-arrow {
+  display: inline-flex;
+  transform: rotate(-90deg);
+  color: var(--ml-text-faint);
+}
+
+.ml-context-submenu {
+  display: none;
+  position: absolute;
+  top: -5px;
+  left: calc(100% - 1px);
+  min-width: 280px;
+  max-width: 440px;
+  max-height: 320px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--ml-bg-elevated);
+  border: 1px solid var(--ml-border-strong);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  z-index: 510;
+}
+
+.ml-submenu-anchor:hover > .ml-context-submenu,
+.ml-submenu-anchor:focus-within > .ml-context-submenu {
+  display: block;
+}
+
+.ml-context-submenu .ml-context-item {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 1px;
+}
+
+.ml-context-file-name {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ml-context-file-path {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--ml-text-faint);
+}
+
+.ml-context-empty {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--ml-text-muted);
+}
+
 /* 3. 主工作台侧栏与文件列表 */
 .ml-body {
   flex: 1;
@@ -864,6 +926,43 @@ body,
   height: 100%;
   overflow: hidden;
   background: var(--ml-bg-app);
+}
+
+.ml-empty-stage {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 32px;
+  color: var(--ml-text-muted);
+  text-align: center;
+  background: var(--ml-bg-app);
+}
+
+.ml-empty-stage .ml-svg-icon {
+  color: var(--ml-accent);
+  opacity: 0.75;
+}
+
+.ml-empty-stage h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ml-text-main);
+}
+
+.ml-empty-stage p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.ml-empty-stage-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
 }
 
 .ml-reader-pane {

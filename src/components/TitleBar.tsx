@@ -24,6 +24,11 @@ function isTitlebarDragTarget(target: EventTarget | null): boolean {
   );
 }
 
+function baseName(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
 export interface DocTabSummary {
   id: string;
   fileName: string;
@@ -36,6 +41,7 @@ interface TitleBarProps {
   tabs: DocTabSummary[];
   activeTabId: string;
   appVersion: string;
+  recentFiles: string[];
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
   onCloseOtherTabs: (id: string) => void;
@@ -43,6 +49,7 @@ interface TitleBarProps {
   onReorderTabs: (fromIndex: number, toIndex: number) => void;
   onNewTab: (afterTabId?: string) => void;
   onOpenFile: () => void;
+  onOpenRecentPath: (path: string) => void;
   onSave: () => void;
   onSaveAs: () => void;
   onCopyRichText: () => void;
@@ -67,6 +74,7 @@ export default function TitleBar({
   tabs,
   activeTabId,
   appVersion,
+  recentFiles,
   onSelectTab,
   onCloseTab,
   onCloseOtherTabs,
@@ -74,6 +82,7 @@ export default function TitleBar({
   onReorderTabs,
   onNewTab,
   onOpenFile,
+  onOpenRecentPath,
   onSave,
   onSaveAs,
   onCopyRichText,
@@ -650,6 +659,36 @@ export default function TitleBar({
             <span>打开 Markdown 文件…</span>
             <kbd>Ctrl+O</kbd>
           </button>
+          <div className="ml-submenu-anchor" onMouseDown={(e) => e.stopPropagation()}>
+            <button type="button" className="ml-context-item" aria-haspopup="menu">
+              <span>最近打开</span>
+              <span className="ml-submenu-arrow">
+                <Icon name="chevron-down" size={12} />
+              </span>
+            </button>
+            <div className="ml-context-submenu" role="menu" aria-label="最近打开的文件">
+              {recentFiles.length === 0 ? (
+                <div className="ml-context-empty">暂无最近打开的文件</div>
+              ) : (
+                recentFiles.map((path) => (
+                  <button
+                    key={path}
+                    type="button"
+                    className="ml-context-item"
+                    role="menuitem"
+                    title={path}
+                    onClick={() => {
+                      setAppMenuPos(null);
+                      onOpenRecentPath(path);
+                    }}
+                  >
+                    <span className="ml-context-file-name">{baseName(path)}</span>
+                    <span className="ml-context-file-path">{path}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
           <button
             type="button"
             className="ml-context-item"

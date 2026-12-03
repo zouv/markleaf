@@ -58,8 +58,8 @@ src/App.tsx (React 18 多页签读写工作台)
 | 文件 | 职责 | 何时改它 |
 |---|---|---|
 | `src/main.tsx` | React 18 挂载入口，加载 `App.tsx` 与 `styles.css` | 几乎不改 |
-| `src/App.tsx` | 主工作台容器：管理多页签文档栈（`DocTabState[]`）、工具栏分组簇、左侧同级文件树、中央编辑器（含行号水槽与 2D 网格建表器）+ 阅读区、右侧 TOC、自动保存与图片灯箱 | 改多页签状态、工具栏、阅读/编辑联动、快捷键 |
-| `src/components/TitleBar.tsx` | 无边框一体式自定义标题栏：左上角 MarkLeaf 图标下拉菜单、支持指针捕获拖拽重排与中键关闭的多页签栏、窗口四边双击单向铺满、关于弹窗、右侧原生窗口控制按钮 | 改标题栏、页签拖拽交互、页签右键菜单、窗口边缘铺满 |
+| `src/App.tsx` | 主工作台容器：管理多页签文档栈（`DocTabState[]`）、最近打开列表、工具栏分组簇、左侧同级文件树、中央编辑器（含行号水槽与 2D 网格建表器）+ 阅读区、右侧 TOC、自动保存与图片灯箱 | 改多页签状态、最近打开、文档内链接、工具栏、阅读/编辑联动、快捷键 |
+| `src/components/TitleBar.tsx` | 无边框一体式自定义标题栏：左上角 MarkLeaf 图标下拉菜单（含「最近打开」二级子菜单）、支持指针捕获拖拽重排与中键关闭的多页签栏、窗口四边双击单向铺满、关于弹窗、右侧原生窗口控制按钮 | 改标题栏、应用菜单、页签拖拽交互、页签右键菜单、窗口边缘铺满 |
 | `src/components/SettingsDialog.tsx` | 双栏偏好设置模态框：涵盖「外观与主题、阅读排版、编辑器、文件与大纲、快捷键速查」5 大分类及恢复默认设置 | 新增或调整偏好设置项 UI |
 | `src/settings.ts` | 偏好设置类型定义、8 套精选主题元数据、5 档版心行宽映射、字体栈预设、`localStorage` 读写与保存前文本尾部换行/EOL 规范化函数 | 新增配置字段、主题或默认值 |
 | `src/ui/Icon.tsx` | 零依赖 SVG 矢量图标组件（33 个语义化图标） | 新增工具栏或菜单图标 |
@@ -87,7 +87,9 @@ src/App.tsx (React 18 多页签读写工作台)
 
 | 我要改的东西 | 关键函数 / 锚点 | 备注 |
 |---|---|---|
-| 多页签新建、打开、切换、拖拽排序与关闭 | `handleNewTab` / `openPathInTab` / `handleReorderTabs` / `handleCloseTab` | `TitleBar.tsx` 使用 Pointer Capture 实现 6px 阈值防误触拖拽并绘制 `.ml-tab-insertion-line` |
+| 多页签新建、打开、切换、拖拽排序与关闭 | `handleNewTab` / `openPathInTab` / `handleReorderTabs` / `handleCloseTab` | `TitleBar.tsx` 使用 Pointer Capture 实现 6px 阈值防误触拖拽并绘制 `.ml-tab-insertion-line`；关闭最后一个页签后 `tabs` 为空并渲染 `.ml-empty-stage`，不再回退到欢迎页 |
+| 最近打开列表与应用菜单二级子菜单 | `recentFiles` / `rememberRecentFile` / `TitleBar` 的 `.ml-submenu-anchor` | 首次打开 / 另存为时由 `sessionToTabState` 记录到 `localStorage` 的 `markleaf.recentFiles.v1`（最多 15 条，大小写不敏感去重） |
+| 文档内链接跳转 | `handleReaderClick` / `resolveLocalDocumentPath` / `openExternalUrl` | 页内 `#锚点` 保持默认滚动；本地相对 / 绝对路径在 `activeTab.dirPath` 下解析后调 `openPathInTab` 新页签打开；`http(s)` / `mailto` 走 Rust `open_external_url` 交给系统浏览器 |
 | 阅读态双击段落跳入编辑态并落焦对应行 | `handleReaderDoubleClick` / `jumpEditorToLine` | 向上查找最近的 `[data-sourcepos]` 属性，解析起始行号并定位编辑器光标与行号水槽 |
 | 阅读态直接点击 `[x]` 任务框写回原文件 | `handleReaderClick` | 拦截 `.ml-task-checkbox` 点击，取所在行号调 `toggleMarkdownTask` |
 | 标题 `#slug` 锚点复制与图片点击灯箱 | `handleReaderClick` | 点击 `.ml-heading-anchor` 复制 `#id`；点击 `<img>` 打开支持滚轮缩放的灯箱 |
@@ -115,6 +117,7 @@ src/App.tsx (React 18 多页签读写工作台)
 | 实时渲染 Markdown 文本（编辑预览） | `render_markdown` / `renderMarkdown` | 纯内存极速渲染，返回 HTML + TOC + 4 维统计数据 |
 | 阅读态勾选任务复选框行级写回 | `toggle_markdown_task` / `toggleMarkdownTask` | 只替换目标行的 `[ ]` ↔ `[x]`，100% 不改动其余行格式与空行 |
 | 在系统文件管理器中打开文件所在目录 | `open_file_directory` / `openFileDirectory` | 入参 `{ path }`；校验存在性与普通文件，Windows 用 `explorer`、macOS 用 `open`、Linux 用 `xdg-open`，不经过 shell |
+| 在系统浏览器中打开外部链接 | `open_external_url` / `openExternalUrl` | 入参 `{ url }`；仅接受 `http://` / `https://` / `mailto:`，其余协议直接拒绝 |
 | 同步「单窗口模式」到 Rust 偏好镜像 | `set_single_window_mode` / `setSingleWindowMode` | 入参 `{ enabled }`；写入 `app_config_dir/preferences.json`，供之后启动的第二实例回调读取 |
 | 取出第二实例转发的待打开文档 | `take_pending_open_documents` / `takePendingOpenDocuments` | 返回已校验存在的 Markdown 路径数组；前端首屏完成后排空，兜底事件早于监听注册的竞态 |
 
@@ -134,6 +137,7 @@ src/App.tsx (React 18 多页签读写工作台)
 | 按原文件编码写回磁盘 | `encode_text_with_encoding` | 根据读取时记录的编码标签原样编码写回，避免静默破坏旧文件编码 |
 | 扫描当前文件所在目录的同级 `.md` 文件 | `list_sibling_markdown_files` | 只读同级单层 `.md`/`.markdown`/`.mdx`，按自然顺序排列供侧栏秒切 |
 | 从第二实例参数中解析 Markdown 路径 | `extract_markdown_path_from_args` | 相对路径按回调 cwd 解析并 canonicalize；`extract_cli_markdown_path` 复用它处理首次启动参数 |
+| 在系统浏览器中打开外部链接 | `open_external_url` | 先校验协议白名单（http / https / mailto），再用平台启动器打开，不经过 shell |
 
 ---
 
@@ -174,6 +178,7 @@ src/App.tsx (React 18 多页签读写工作台)
 | `src/api.ts` | `render_markdown` | 内部 IPC | 入参 `{ content }`；纯内存极速渲染，返回 `RenderedMarkdown { html, toc, stats }` |
 | `src/api.ts` | `toggle_markdown_task` | 内部 IPC | 入参 `{ content, lineNumber, path, encoding }`；切换指定行任务状态，若传了 `path` 则同步写盘 |
 | `src/api.ts` | `open_file_directory` | 内部 IPC + 路径校验 | 入参 `{ path }`；在系统文件管理器中打开该文件所在目录 |
+| `src/api.ts` | `open_external_url` | 内部 IPC + 协议校验 | 入参 `{ url }`；仅允许 `http` / `https` / `mailto`，用系统默认浏览器打开 |
 | `src/api.ts` | `set_single_window_mode` | 内部 IPC | 入参 `{ enabled }`；写入 `app_config_dir/preferences.json` 的 `singleWindowMode` |
 | `src/api.ts` | `take_pending_open_documents` | 内部 IPC | 返回 `string[]`；清空第二实例转发的待打开 Markdown 路径队列 |
 | `src/api.ts` | Tauri 事件 `markleaf-open-documents` | 内部事件 | Rust 第二实例回调推送；前端收到后调用 `take_pending_open_documents` 排空并新开页签 |
@@ -235,3 +240,6 @@ src/App.tsx (React 18 多页签读写工作台)
 - **单实例插件必须始终注册，不能按设置条件注册**：运行中开启单窗口模式后，之前未注册插件的首个实例无法成为合并目标；模式关闭时改为在回调里用 `argv[0]` / `current_exe` 重新 spawn 带 `MARKLEAF_MULTI_INSTANCE_CHILD` 的子进程，子进程跳过插件以保留多开。
 - **第二实例路径不能只靠事件传递**：回调先入 Rust 静态队列再 `emit`，前端首屏完成后还要 `take_pending_open_documents` 排空；事件可能早于监听注册，只用事件会在启动竞态丢文档。
 - **事件名与命令名是 Rust ↔ TS 契约**：`markleaf-open-documents`、`set_single_window_mode`、`take_pending_open_documents` 三处（Rust 实现 / `src/api.ts` / 契约测试）要同步，不要动态拼名称。单实例插件不新增前端权限：`core:default` 已含 `core:event:default`，不需要 `@tauri-apps/plugin-*` npm 包。
+- **文档内链接不能直接交给 WebView 默认导航**：本地链接必须按 `activeTab.dirPath` 解析（去除 `#` / `?`、URL 解码、处理 `..`）后再调 `openPathInTab`，否则 WebView 会整页跳走并丢失工作台；页内 `#锚点` 要保留默认行为，外部链接只允许 `http(s)` / `mailto` 且由 Rust 启动系统浏览器。
+- **`tabs` 允许为空**：关闭最后一个页签后 `activeTab` 为 `undefined`，所有渲染分支必须用 `activeTab ?` / 可选链保护，并提供 `.ml-empty-stage` 空工作台；不要恢复「自动补欢迎页」逻辑（用户明确要求移除）。
+- **最近打开列表独立于打开页签持久化**：`markleaf.recentFiles.v1` 在关闭页签后仍需保留，写入点在 `sessionToTabState`（覆盖打开、启动、另存为），不要改成跟随 `tabs` 重建，否则关闭页签会把记录一并清掉。

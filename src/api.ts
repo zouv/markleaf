@@ -123,6 +123,15 @@ export function openFileDirectory(path: string): Promise<void> {
   return invoke<void>('open_file_directory', { path });
 }
 
+/** 在系统默认浏览器中打开外部链接（仅允许 http/https/mailto）。 */
+export function openExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return Promise.resolve();
+  }
+  return invoke<void>('open_external_url', { url });
+}
+
 export function pickMarkdownFile(): Promise<DocumentSession | null> {
   if (!isTauriRuntime()) {
     return Promise.resolve(null);

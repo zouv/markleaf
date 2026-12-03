@@ -45,6 +45,7 @@ pub fn run() {
             commands::startup_document,
             commands::open_markdown_file,
             commands::open_file_directory,
+            commands::open_external_url,
             commands::pick_markdown_file,
             commands::save_markdown_file,
             commands::save_markdown_dialog,

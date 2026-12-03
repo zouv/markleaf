@@ -64,6 +64,12 @@ pub fn open_file_directory(path: String) -> Result<(), String> {
     crate::fs_ops::open_file_directory(&path)
 }
 
+/// 在系统默认浏览器中打开文档内的外部链接（仅 http / https / mailto）。
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    crate::fs_ops::open_external_url(&url)
+}
+
 /// 弹出系统原生文件选择框，选择并打开 Markdown 文件。
 #[tauri::command]
 pub async fn pick_markdown_file() -> Result<Option<DocumentSession>, String> {

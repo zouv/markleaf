@@ -4,6 +4,7 @@ import {
   getStartupDocument,
   isTauriRuntime,
   onOpenDocumentsRequested,
+  openExternalUrl,
   openMarkdownFile,
   openFileDirectory,
   pickMarkdownFile,
@@ -53,6 +54,62 @@ interface DocTabState {
 }
 
 const OPEN_PATHS_STORAGE_KEY = 'markleaf.openPaths.v1';
+const RECENT_FILES_STORAGE_KEY = 'markleaf.recentFiles.v1';
+const MAX_RECENT_FILES = 15;
+
+function loadRecentFiles(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === 'string').slice(0, MAX_RECENT_FILES);
+  } catch {
+    return [];
+  }
+}
+
+function isEmptyTabContent(tab: DocTabState): boolean {
+  return tab.id === 'tab-welcome' && tab.content === tab.savedContent;
+}
+
+function isExternalLink(href: string): boolean {
+  return /^(?:https?:\/\/|mailto:)/i.test(href);
+}
+
+/** 把文档内的相对链接解析为当前文档同目录下的绝对路径（去除 #锚点与 ?查询串）。 */
+function resolveLocalDocumentPath(baseDir: string, href: string): string | null {
+  let raw = href.split('#')[0].split('?')[0].trim();
+  if (!raw) return null;
+  try {
+    raw = decodeURIComponent(raw);
+  } catch {
+    // 非法百分号编码时保留原文
+  }
+  raw = raw.replace(/^file:\/\/\//i, '');
+  if (!raw) return null;
+
+  const sep = baseDir.includes('\\') ? '\\' : '/';
+  const isAbsolute = /^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith('/') || raw.startsWith('\\');
+  const absolute = isAbsolute ? raw : `${baseDir}${sep}${raw}`;
+  const normalized = absolute.replace(/[\\/]+/g, sep);
+
+  const drive = normalized.match(/^([a-zA-Z]:)(.*)$/);
+  const prefix = drive ? `${drive[1]}${sep}` : normalized.startsWith(sep) ? sep : '';
+  const rest = drive ? drive[2] : normalized;
+
+  const parts: string[] = [];
+  for (const part of rest.split(sep)) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      parts.pop();
+      continue;
+    }
+    parts.push(part);
+  }
+  if (parts.length === 0) return null;
+  return `${prefix}${parts.join(sep)}`;
+}
 
 const EMPTY_STATS: DocStats = {
   chars: 0,
@@ -116,6 +173,7 @@ export function App() {
     },
   ]);
   const [activeTabId, setActiveTabId] = useState<string>('tab-welcome');
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => loadRecentFiles());
 
   // 搜索、过滤器与弹出菜单状态
   const [fileFilter, setFileFilter] = useState<string>('');
@@ -210,22 +268,34 @@ export function App() {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
   }, []);
 
-  const sessionToTabState = useCallback((session: DocumentSession, existingId?: string): DocTabState => {
-    return {
-      id: existingId ?? createTabId(),
-      filePath: session.path,
-      fileName: session.fileName,
-      dirPath: session.dirPath,
-      encoding: session.encoding,
-      content: session.content,
-      savedContent: session.content,
-      html: session.html,
-      toc: session.toc,
-      stats: session.stats,
-      siblings: session.siblings,
-      activeLine: 1,
-    };
+  const rememberRecentFile = useCallback((path: string | null | undefined) => {
+    if (!path) return;
+    setRecentFiles((prev) => {
+      const next = [path, ...prev.filter((item) => item.toLowerCase() !== path.toLowerCase())];
+      return next.slice(0, MAX_RECENT_FILES);
+    });
   }, []);
+
+  const sessionToTabState = useCallback(
+    (session: DocumentSession, existingId?: string): DocTabState => {
+      rememberRecentFile(session.path);
+      return {
+        id: existingId ?? createTabId(),
+        filePath: session.path,
+        fileName: session.fileName,
+        dirPath: session.dirPath,
+        encoding: session.encoding,
+        content: session.content,
+        savedContent: session.content,
+        html: session.html,
+        toc: session.toc,
+        stats: session.stats,
+        siblings: session.siblings,
+        activeLine: 1,
+      };
+    },
+    [rememberRecentFile],
+  );
 
   // 初始化：读取应用版本、CLI 双击打开的文档或上次打开的文档列表，并渲染初始欢迎页
   useEffect(() => {
@@ -295,6 +365,15 @@ export function App() {
       // ignore
     }
   }, [tabs]);
+
+  // 持久化最近打开列表（关闭页签后仍保留，供应用菜单快速再次打开）
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECENT_FILES_STORAGE_KEY, JSON.stringify(recentFiles));
+    } catch {
+      // ignore
+    }
+  }, [recentFiles]);
 
   // 当当前活跃页签的 content 变化时，防抖调用 Rust 引擎重绘 HTML、TOC 与字数统计
   useEffect(() => {
@@ -544,11 +623,7 @@ export function App() {
         const session = await openMarkdownFile(path);
         const newTab = sessionToTabState(session);
         setTabs((prev) => {
-          if (
-            prev.length === 1 &&
-            prev[0].id === 'tab-welcome' &&
-            prev[0].content === prev[0].savedContent
-          ) {
+          if (prev.length === 1 && isEmptyTabContent(prev[0])) {
             return [newTab];
           }
           return [...prev, newTab];
@@ -623,11 +698,7 @@ export function App() {
       }
       const newTab = sessionToTabState(session);
       setTabs((prev) => {
-        if (
-          prev.length === 1 &&
-          prev[0].id === 'tab-welcome' &&
-          prev[0].content === prev[0].savedContent
-        ) {
+        if (prev.length === 1 && isEmptyTabContent(prev[0])) {
           return [newTab];
         }
         return [...prev, newTab];
@@ -698,33 +769,12 @@ export function App() {
         const ok = window.confirm(`文档「${target.fileName}」有未保存的修改，确定关闭该页签吗？`);
         if (!ok) return;
       }
-      if (tabs.length === 1) {
-        void renderMarkdown(DEMO_MARKDOWN).then((rendered) => {
-          const fallback: DocTabState = {
-            id: createTabId(),
-            filePath: null,
-            fileName: '欢迎使用 MarkLeaf.md',
-            dirPath: '',
-            encoding: 'UTF-8',
-            content: DEMO_MARKDOWN,
-            savedContent: DEMO_MARKDOWN,
-            html: rendered.html,
-            toc: rendered.toc,
-            stats: rendered.stats,
-            siblings: [],
-            activeLine: 1,
-          };
-          setTabs([fallback]);
-          setActiveTabId(fallback.id);
-        });
-        return;
-      }
       const idx = tabs.findIndex((t) => t.id === tabId);
       const nextTabs = tabs.filter((t) => t.id !== tabId);
       setTabs(nextTabs);
       if (activeTabId === tabId) {
         const nextActive = nextTabs[Math.min(idx, nextTabs.length - 1)];
-        if (nextActive) setActiveTabId(nextActive.id);
+        setActiveTabId(nextActive?.id ?? '');
       }
     },
     [tabs, activeTabId],
@@ -895,7 +945,31 @@ export function App() {
         return;
       }
 
-      // 3. 阅读态直接点击任务列表复选框
+      // 3. 文档内链接：页内锚点保持默认滚动，外部链接交给系统浏览器，本地文档在新页签打开
+      const link = target.closest<HTMLAnchorElement>('a[href]');
+      if (link) {
+        const href = link.getAttribute('href') ?? '';
+        if (!href || href.startsWith('#')) return;
+        e.preventDefault();
+        if (isExternalLink(href)) {
+          try {
+            await openExternalUrl(href);
+            showToast('已在系统浏览器中打开链接');
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : String(err));
+          }
+          return;
+        }
+        const localPath = resolveLocalDocumentPath(activeTab.dirPath, href);
+        if (!localPath) {
+          showToast('无法解析该文档链接');
+          return;
+        }
+        await openPathInTab(localPath);
+        return;
+      }
+
+      // 4. 阅读态直接点击任务列表复选框
       if (target instanceof HTMLInputElement && target.classList.contains('ml-task-checkbox')) {
         const li = target.closest('[data-sourcepos]');
         if (!li) return;
@@ -928,7 +1002,7 @@ export function App() {
         }
       }
     },
-    [activeTab, updateTabById, showToast],
+    [activeTab, updateTabById, showToast, openPathInTab],
   );
 
   const handleReaderDoubleClick = useCallback(
@@ -1190,8 +1264,9 @@ export function App() {
       {/* 1. 一体化无边框标题栏 + 多页签栏 */}
       <TitleBar
         tabs={tabSummaries}
-        activeTabId={activeTab.id}
+        activeTabId={activeTab?.id ?? ''}
         appVersion={appVersion}
+        recentFiles={recentFiles}
         onSelectTab={setActiveTabId}
         onCloseTab={handleCloseTab}
         onCloseOtherTabs={handleCloseOtherTabs}
@@ -1199,6 +1274,7 @@ export function App() {
         onReorderTabs={handleReorderTabs}
         onNewTab={(afterId) => void handleNewTab(afterId)}
         onOpenFile={() => void handlePickFile()}
+        onOpenRecentPath={(path) => void openPathInTab(path)}
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
         onCopyRichText={() => void handleCopyRichText()}
@@ -1467,7 +1543,7 @@ export function App() {
 
       {/* 3. 主工作台：左侧同级文件树 + 中央画布 + 右侧浮动大纲 */}
       <div className="ml-body">
-        {leftOpen && (
+        {leftOpen && activeTab && (
           <aside className="ml-sidebar-left">
             <div className="ml-panel-header">
               <span>同级目录文档</span>
@@ -1517,7 +1593,8 @@ export function App() {
         )}
 
         {/* 中央主舞台：编辑区（带行号水槽 + 网格建表器） & 阅读区 */}
-        <main className={`ml-main-stage mode-${viewMode}`}>
+        {activeTab ? (
+          <main className={`ml-main-stage mode-${viewMode}`}>
           {(viewMode === 'edit' || viewMode === 'split') && (
             <section className="ml-editor-pane">
               {/* 编辑器格式化快捷工具条 */}
@@ -1778,10 +1855,25 @@ export function App() {
               />
             </section>
           )}
-        </main>
+          </main>
+        ) : (
+          <div className="ml-empty-stage">
+            <Icon name="leaf" size={56} />
+            <h2>没有打开的文档</h2>
+            <p>新建一个 Markdown 草稿，或从磁盘打开已有文档继续阅读。</p>
+            <div className="ml-empty-stage-actions">
+              <button type="button" className="ml-btn ml-btn-primary" onClick={() => void handleNewTab()}>
+                新建草稿
+              </button>
+              <button type="button" className="ml-btn" onClick={() => void handlePickFile()}>
+                打开文件…
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 右侧文档目录大纲 (TOC) */}
-        {rightOpen && (
+        {rightOpen && activeTab && (
           <aside className="ml-sidebar-right">
             <div className="ml-panel-header">
               <span>文档大纲 (TOC)</span>
@@ -1822,8 +1914,8 @@ export function App() {
       {/* 4. 底部状态栏 */}
       <footer className="ml-statusbar">
         <div className="ml-status-left">
-          <span title="文件编码（保存时严格按原编码写回，不乱码）">编码: {activeTab.encoding}</span>
-          <span>行 {activeTab.activeLine} / 共 {stats.lines} 行</span>
+          <span title="文件编码（保存时严格按原编码写回，不乱码）">编码: {activeTab?.encoding ?? '—'}</span>
+          <span>行 {activeTab?.activeLine ?? 1} / 共 {stats.lines} 行</span>
           <span>版心: {PAGE_WIDTH_MAP[settings.pageWidthMode].label}</span>
         </div>
         <div className="ml-status-right">

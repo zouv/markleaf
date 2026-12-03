@@ -1,14 +1,26 @@
-# MarkLeaf
+<p align="center">
+  <img src="docs/icons/markleaf-256.png" width="128" height="128" alt="MarkLeaf" />
+</p>
 
-> 极速秒开、排版精美、编辑便捷的桌面 Markdown 阅读与编辑工具。
+<h1 align="center">MarkLeaf</h1>
 
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-2f81f7)](#)
-[![Tauri](https://img.shields.io/badge/Tauri-2-24c8db)](https://v2.tauri.app/)
-[![Rust](https://img.shields.io/badge/Rust-stable-b7410e)](https://www.rust-lang.org/)
-[![React](https://img.shields.io/badge/React-18-61dafb)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-7-3178c6)](https://www.typescriptlang.org/)
+<p align="center">
+  极速秒开、排版精美、编辑便捷的桌面 Markdown 阅读与编辑工具。<br />
+  基于 Tauri 2 + Rust + React 18，支持无损编码读写、8 套印刷级主题与多页签工作台。
+</p>
 
-MarkLeaf 基于 **Tauri 2 + Rust + React 18** 构建，面向长文阅读与轻量编辑场景：双击 `.md` 即可毫秒级打开，读写双态分离，保存时严格保留原文件编码与未修改行格式。
+<p align="center">
+  <a href="https://github.com/zouv/markleaf/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/release-v0.5.0-orange" alt="release v0.5.0" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20%7C%20Linux-2f81f7" alt="platform" />
+  <a href="https://v2.tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24c8db" alt="Tauri 2" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-b7410e" alt="Rust stable" /></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-18-61dafb" alt="React 18" /></a>
+  <img src="https://img.shields.io/badge/license-not%20chosen-lightgrey" alt="license not chosen" />
+</p>
+
+---
+
+MarkLeaf 面向长文阅读与轻量编辑场景：双击 `.md` 即可毫秒级打开，读写双态分离，保存时严格保留原文件编码与未修改行格式。
 
 ## 特性
 

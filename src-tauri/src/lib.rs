@@ -44,6 +44,7 @@ pub fn run() {
             commands::app_info,
             commands::startup_document,
             commands::open_markdown_file,
+            commands::list_directory_entries,
             commands::open_file_directory,
             commands::open_external_url,
             commands::pick_markdown_file,

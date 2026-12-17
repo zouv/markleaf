@@ -3,6 +3,9 @@ import type { ReactNode } from 'react';
 export type IconName =
   | 'leaf'
   | 'folder'
+  | 'folder-tree'
+  | 'cards'
+  | 'locate'
   | 'file'
   | 'plus'
   | 'save'
@@ -48,6 +51,32 @@ const paths: Record<IconName, ReactNode> = {
   ),
   folder: (
     <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.38a1.5 1.5 0 0 1 1.16.55l1.12 1.4H19.5A1.5 1.5 0 0 1 21 8.45v9.05A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z" />
+  ),
+  'folder-tree': (
+    <>
+      <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.38a1.5 1.5 0 0 1 1.16.55l1.12 1.4H12" />
+      <path d="M3 17.5V6.5" />
+      <path d="M12 8.5A1.5 1.5 0 0 1 13.5 7h5A1.5 1.5 0 0 1 20 8.5v2A1.5 1.5 0 0 1 18.5 12h-5A1.5 1.5 0 0 1 12 10.5v-2Z" />
+      <path d="M16 12v2" />
+      <path d="M13.5 17h5A1.5 1.5 0 0 1 20 18.5v0A1.5 1.5 0 0 1 18.5 20h-5A1.5 1.5 0 0 1 12 18.5v0A1.5 1.5 0 0 1 13.5 17Z" />
+    </>
+  ),
+  cards: (
+    <>
+      <rect x="3" y="4" width="18" height="7" rx="1.5" />
+      <rect x="3" y="14" width="18" height="6" rx="1.5" />
+      <path d="M7 7.5h.01" />
+      <path d="M7 17h.01" />
+    </>
+  ),
+  locate: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v4" />
+      <path d="M12 18v4" />
+      <path d="M2 12h4" />
+      <path d="M18 12h4" />
+    </>
   ),
   file: (
     <>
@@ -264,10 +293,18 @@ const paths: Record<IconName, ReactNode> = {
   ),
 };
 
-export default function Icon({ name, size = 15 }: { name: IconName; size?: number }) {
+export default function Icon({
+  name,
+  size = 15,
+  className,
+}: {
+  name: IconName;
+  size?: number;
+  className?: string;
+}) {
   return (
     <svg
-      className="ml-svg-icon"
+      className={className ? `ml-svg-icon ${className}` : 'ml-svg-icon'}
       width={size}
       height={size}
       viewBox="0 0 24 24"

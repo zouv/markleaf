@@ -12,8 +12,8 @@
 
 ## 状态快照
 
-- **最近更新**：2026-12-03
-- **整体状态**：✅ 无进行中任务（README 重写、页签关闭、最近打开、文档链接新页签已完成，待桌面实测）
+- **最近更新**：2026-12-17
+- **整体状态**：✅ 无进行中任务（视图模式按文档记忆、阅读/编辑字号快捷键、阅读区行号、CodeMirror 源码编辑器已完成）
 - **工作分支**：主分支
 - **最后验证状态**：`sh manager.sh check` ✅ / `sh manager.sh test` ✅（10 项契约 + 9 项 Rust）
 
@@ -54,9 +54,17 @@
 
 ## 本任务验证（Verify）
 
+- 2026-12-17 0.6.0 发布：左侧边栏增强（拖拽宽度、目录懒加载树、多文件树卡片、实时聚焦当前文档）、Mermaid 渲染、Ctrl+G 定位行、Ctrl+P 全文档搜索、编辑模式实时预览；`sh manager.sh check` 与 `sh manager.sh test` 全部通过。
+- 2026-12-17 左侧边栏可调宽度、目录懒加载树与多文件树卡片：`sh manager.sh check` 与 `sh manager.sh test` 通过；桌面交互待实测。
+- 2026-12-17 阅读态 Ctrl+G 不切模式 + 编辑模式实时预览（对齐 MarkFolio）：`sh manager.sh check` 与 `sh manager.sh test` 通过；桌面交互待实测。
+- 2026-12-17 Mermaid 渲染、Ctrl+G 定位行与 Ctrl+P 全文档搜索：`sh manager.sh check` 与 `sh manager.sh test` 通过；桌面交互待实测。
+- 2026-12-17 主界面工具栏移除主题下拉框与偏好设置按钮：`sh manager.sh check` 与 `sh manager.sh test` 通过。
+- 2026-12-17 阅读区字号/行号与 CodeMirror 6 源码编辑器（对齐 MarkFolio）：`sh manager.sh check` 与 `sh manager.sh test` 通过；桌面交互待实测。
+- 2026-12-17 编辑区字号 Ctrl +/-/0 临时调整与设置中心「显示行号」开关：`sh manager.sh check` 与 `sh manager.sh test` 通过；桌面交互待实测。
+- 2026-12-17 视图模式命名（阅读 / 分屏 / 编辑）与按文档独立保存、记住上次切换：`sh manager.sh check` 与 `sh manager.sh test` 通过；桌面交互待实测。
 - 2026-12-03 README 重写 + 页签关闭 / 最近打开 / 文档链接：`sh manager.sh check` 与 `sh manager.sh test` 通过；桌面交互待实测。
 - `sh manager.sh check`：cargo fmt / clippy / tsc 全部通过。
-- `sh manager.sh test`：10 项 Node 契约测试 + 9 项 Rust 单测全部通过。
+- `sh manager.sh test`：10 项 Node 契约测试 + 10 项 Rust 单测全部通过。
 - `sh check-docs.sh`：0 错误 0 警告。
 
 ---

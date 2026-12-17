@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import DOMPurify from 'dompurify';
 import {
   getAppInfo,
   getStartupDocument,
@@ -21,8 +22,27 @@ import {
   type TocItem,
 } from './api';
 import SettingsDialog from './components/SettingsDialog';
+import SidebarDirectoryTree from './components/SidebarDirectoryTree';
+import SourceEditor, {
+  pruneSourceEditorStates,
+  type SourceEditorHandle,
+} from './components/SourceEditor';
 import TitleBar, { type DocTabSummary } from './components/TitleBar';
+import {
+  buildFileTreeCards,
+  buildTabColorMap,
+  directoryOfFile,
+  type FileTreeCard,
+} from './sidebarTree';
 import { DEMO_MARKDOWN } from './demoDoc';
+import {
+  buildSnippet,
+  escapeRegExp,
+  extractSearchTerms,
+  searchDocuments,
+  type SearchDocumentHit,
+  type SearchSourceDocument,
+} from './globalSearch';
 import {
   FONT_PRESET_MAP,
   loadSettings,
@@ -51,7 +71,19 @@ interface DocTabState {
   stats: DocStats;
   siblings: SiblingFile[];
   activeLine: number;
+  viewMode: ViewMode;
+  /** 当前文档临时调整的编辑区字号（null 表示跟随设置默认值） */
+  editorFontSizeOverride: number | null;
+  /** 当前文档临时调整的阅读区正文字号（null 表示跟随设置默认值） */
+  proseFontSizeOverride: number | null;
 }
+
+const MIN_EDITOR_FONT_SIZE = 10;
+const MAX_EDITOR_FONT_SIZE = 36;
+const MIN_PROSE_FONT_SIZE = 6;
+const MAX_PROSE_FONT_SIZE = 48;
+
+type FontTarget = 'editor' | 'prose';
 
 const OPEN_PATHS_STORAGE_KEY = 'markleaf.openPaths.v1';
 const RECENT_FILES_STORAGE_KEY = 'markleaf.recentFiles.v1';
@@ -128,17 +160,33 @@ function createTabId(): string {
   return `tab-${Date.now()}-${tabCounter}`;
 }
 
-const PAIR_MAP: Record<string, string> = {
-  '(': ')',
-  '[': ']',
-  '{': '}',
-  '"': '"',
-  "'": "'",
-  '*': '*',
-  '`': '`',
-  '=': '=',
-  '~': '~',
-};
+interface MermaidBlockState {
+  source: string;
+  theme: 'dark' | 'default';
+  status: 'loading' | 'done' | 'error';
+}
+
+let mermaidRenderSeq = 0;
+const mermaidBlockStates = new WeakMap<HTMLElement, MermaidBlockState>();
+
+function HighlightText({ text, terms }: { text: string; terms: string[] }) {
+  if (terms.length === 0 || !text) return <>{text}</>;
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'gi');
+  const parts = text.split(pattern);
+  return (
+    <>
+      {parts.map((part, index) =>
+        index % 2 === 1 ? (
+          <mark key={index} className="ml-search-mark">
+            {part}
+          </mark>
+        ) : (
+          <span key={index}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}
 
 export function App() {
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
@@ -149,10 +197,13 @@ export function App() {
   );
   const [appVersion, setAppVersion] = useState<string>('0.4.0');
 
-  // 视图与面板状态
-  const [viewMode, setViewMode] = useState<ViewMode>(() => loadSettings().defaultViewMode);
+  // 视图与面板状态（视图模式按文档页签各自保存）
   const [leftOpen, setLeftOpen] = useState<boolean>(() => loadSettings().defaultLeftSidebar);
   const [rightOpen, setRightOpen] = useState<boolean>(() => loadSettings().defaultRightSidebar);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => loadSettings().leftSidebarWidth);
+  useEffect(() => {
+    setSidebarWidth(settings.leftSidebarWidth);
+  }, [settings.leftSidebarWidth]);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
   // 多页签状态
@@ -170,6 +221,9 @@ export function App() {
       stats: EMPTY_STATS,
       siblings: [],
       activeLine: 1,
+      viewMode: settings.defaultViewMode,
+      editorFontSizeOverride: null,
+      proseFontSizeOverride: null,
     },
   ]);
   const [activeTabId, setActiveTabId] = useState<string>('tab-welcome');
@@ -185,21 +239,48 @@ export function App() {
   const [tableHover, setTableHover] = useState<{ rows: number; cols: number }>({ rows: 3, cols: 4 });
   const [alertMenuOpen, setAlertMenuOpen] = useState<boolean>(false);
   const [statsTipOpen, setStatsTipOpen] = useState<boolean>(false);
+  const [gotoLineOpen, setGotoLineOpen] = useState<boolean>(false);
+  const [gotoLineValue, setGotoLineValue] = useState<string>('');
+  const [globalSearchOpen, setGlobalSearchOpen] = useState<boolean>(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState<string>('');
+  const [siblingSearchDocs, setSiblingSearchDocs] = useState<
+    { path: string; fileName: string; content: string }[]
+  >([]);
+  const [siblingSearchLoading, setSiblingSearchLoading] = useState<boolean>(false);
+  const [fontSizeTip, setFontSizeTip] = useState<{
+    target: FontTarget;
+    size: number;
+    defaultSize: number;
+  } | null>(null);
   // 首屏（含打开文档或欢迎页）渲染提交后置为 true，用于显示隐藏启动的主窗口
   const [bootstrapSettled, setBootstrapSettled] = useState<boolean>(false);
 
   // 内置图片灯箱状态
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; scale: number } | null>(null);
 
-  const editorRef = useRef<HTMLTextAreaElement | null>(null);
-  const gutterRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<SourceEditorHandle | null>(null);
+  const lastFocusPaneRef = useRef<FontTarget>('editor');
   const readerRef = useRef<HTMLElement | null>(null);
   const tocRef = useRef<HTMLElement | null>(null);
   const readerScrollFrameRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const sidebarRef = useRef<HTMLElement | null>(null);
+  const sidebarResizeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    width: number;
+  } | null>(null);
+  const gotoLineInputRef = useRef<HTMLInputElement | null>(null);
+  const globalSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const siblingContentCacheRef = useRef<
+    Map<string, { path: string; fileName: string; content: string }>
+  >(new Map());
+  const pendingRevealRef = useRef<{ tabId: string; line: number } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const fontSizeTipTimerRef = useRef<number | null>(null);
   const lastPageWidthRef = useRef<PageWidthMode>('comfortable');
-  const openPathInTabRef = useRef<(path: string) => Promise<void>>(async () => {});
+  const openPathInTabRef = useRef<(path: string) => Promise<string | null>>(async () => null);
   const drainPendingRef = useRef<() => Promise<void>>(async () => {});
   const bootstrapDoneRef = useRef(false);
   const windowRevealedRef = useRef(false);
@@ -208,6 +289,9 @@ export function App() {
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId],
   );
+  const viewMode: ViewMode = activeTab?.viewMode ?? settings.defaultViewMode;
+  const effectiveEditorFontSize = activeTab?.editorFontSizeOverride ?? settings.editorFontSize;
+  const effectiveProseFontSize = activeTab?.proseFontSizeOverride ?? settings.proseFontSize;
 
   const isDirty = activeTab ? activeTab.content !== activeTab.savedContent : false;
 
@@ -237,6 +321,11 @@ export function App() {
     return settings.theme;
   }, [settings.followSystemTheme, settings.darkTheme, settings.lightTheme, settings.theme, systemDark]);
 
+  const isDarkTheme = useMemo(
+    () => (THEME_OPTIONS.find((t) => t.id === effectiveTheme)?.group ?? 'light') === 'dark',
+    [effectiveTheme],
+  );
+
   // 同步主题与全局样式属性到 document.documentElement
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', effectiveTheme);
@@ -257,6 +346,16 @@ export function App() {
     saveSettings(next);
   }, []);
 
+  // 记住最后一次切换的视图模式，作为之后新建 / 打开文档的默认视图
+  const rememberDefaultViewMode = useCallback((mode: ViewMode) => {
+    setSettings((prev) => {
+      if (prev.defaultViewMode === mode) return prev;
+      const next = { ...prev, defaultViewMode: mode };
+      saveSettings(next);
+      return next;
+    });
+  }, []);
+
   // 单窗口模式需要 Rust 在第二实例启动时读取，故每次变化都镜像到应用配置目录
   useEffect(() => {
     void setSingleWindowMode(settings.singleWindowMode).catch(() => {
@@ -267,6 +366,31 @@ export function App() {
   const updateTabById = useCallback((tabId: string, updater: (prev: DocTabState) => DocTabState) => {
     setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
   }, []);
+
+  const handleEditorChange = useCallback(
+    (value: string) => {
+      if (!activeTabId) return;
+      updateTabById(activeTabId, (prev) =>
+        prev.content === value ? prev : { ...prev, content: value },
+      );
+    },
+    [activeTabId, updateTabById],
+  );
+
+  const handleEditorCursorLine = useCallback(
+    (line: number) => {
+      if (!activeTabId) return;
+      updateTabById(activeTabId, (prev) =>
+        prev.activeLine === line ? prev : { ...prev, activeLine: line },
+      );
+    },
+    [activeTabId, updateTabById],
+  );
+
+  const tabIdsKey = tabs.map((t) => t.id).join('|');
+  useEffect(() => {
+    pruneSourceEditorStates(new Set(tabIdsKey.split('|').filter(Boolean)));
+  }, [tabIdsKey]);
 
   const rememberRecentFile = useCallback((path: string | null | undefined) => {
     if (!path) return;
@@ -292,10 +416,78 @@ export function App() {
         stats: session.stats,
         siblings: session.siblings,
         activeLine: 1,
+        viewMode: loadSettings().defaultViewMode,
+        editorFontSizeOverride: null,
+        proseFontSizeOverride: null,
       };
     },
     [rememberRecentFile],
   );
+
+  const setActiveViewMode = useCallback(
+    (next: ViewMode) => {
+      if (!activeTab) return;
+      updateTabById(activeTab.id, (prev) =>
+        prev.viewMode === next ? prev : { ...prev, viewMode: next },
+      );
+      rememberDefaultViewMode(next);
+    },
+    [activeTab, updateTabById, rememberDefaultViewMode],
+  );
+
+  // Ctrl +/- 临时调整当前文档字号（不改设置），Ctrl+0 还原默认字号
+  // 阅读模式调整渲染正文，编辑模式调整源码编辑区，分屏按最近聚焦的窗格决定
+  const adjustFontSize = useCallback(
+    (delta: number | 'reset') => {
+      if (!activeTab) return;
+      const target: FontTarget =
+        viewMode === 'read'
+          ? 'prose'
+          : viewMode === 'edit'
+            ? 'editor'
+            : lastFocusPaneRef.current;
+      const defaultSize =
+        target === 'prose' ? settings.proseFontSize : settings.editorFontSize;
+      const currentSize =
+        target === 'prose'
+          ? (activeTab.proseFontSizeOverride ?? defaultSize)
+          : (activeTab.editorFontSizeOverride ?? defaultSize);
+      const min = target === 'prose' ? MIN_PROSE_FONT_SIZE : MIN_EDITOR_FONT_SIZE;
+      const max = target === 'prose' ? MAX_PROSE_FONT_SIZE : MAX_EDITOR_FONT_SIZE;
+      const nextSize =
+        delta === 'reset'
+          ? defaultSize
+          : Math.min(max, Math.max(min, currentSize + delta));
+      const override = nextSize === defaultSize ? null : nextSize;
+      updateTabById(activeTab.id, (prev) => {
+        if (target === 'prose') {
+          return prev.proseFontSizeOverride === override
+            ? prev
+            : { ...prev, proseFontSizeOverride: override };
+        }
+        return prev.editorFontSizeOverride === override
+          ? prev
+          : { ...prev, editorFontSizeOverride: override };
+      });
+      setFontSizeTip({ target, size: nextSize, defaultSize });
+      if (fontSizeTipTimerRef.current !== null) {
+        window.clearTimeout(fontSizeTipTimerRef.current);
+      }
+      fontSizeTipTimerRef.current = window.setTimeout(() => {
+        fontSizeTipTimerRef.current = null;
+        setFontSizeTip(null);
+      }, 1600);
+    },
+    [activeTab, viewMode, settings.proseFontSize, settings.editorFontSize, updateTabById],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (fontSizeTipTimerRef.current !== null) {
+        window.clearTimeout(fontSizeTipTimerRef.current);
+      }
+    };
+  }, []);
 
   // 初始化：读取应用版本、CLI 双击打开的文档或上次打开的文档列表，并渲染初始欢迎页
   useEffect(() => {
@@ -449,16 +641,52 @@ export function App() {
     showToast,
   ]);
 
-  // 为渲染区代码块挂载头部工具栏（语言角标 + 一键复制按钮）以及按设置包裹代码行号
+  // 为渲染区代码块挂载头部工具栏（语言角标 + 一键复制按钮）、按设置包裹代码行号，
+  // 并将 ```mermaid 代码块异步渲染为图表
   useEffect(() => {
     const container = readerRef.current;
     if (!container) return;
+    const mermaidJobs: {
+      pre: HTMLPreElement;
+      block: HTMLDivElement;
+      source: string;
+      theme: 'dark' | 'default';
+    }[] = [];
 
     const preNodes = container.querySelectorAll<HTMLPreElement>('pre');
     preNodes.forEach((pre) => {
+      const codeEl = pre.querySelector('code');
+      const langClass = codeEl?.className ?? '';
+      if (codeEl && /(?:^|\s)language-mermaid(?:\s|$)/i.test(langClass)) {
+        const source = (codeEl.textContent ?? '').trim();
+        if (!source) return;
+        const nextSibling = pre.nextElementSibling;
+        let block: HTMLDivElement;
+        if (
+          nextSibling instanceof HTMLDivElement &&
+          nextSibling.classList.contains('ml-mermaid-block')
+        ) {
+          block = nextSibling;
+        } else {
+          block = document.createElement('div');
+          block.className = 'ml-mermaid-block';
+          pre.insertAdjacentElement('afterend', block);
+        }
+        const theme: 'dark' | 'default' = isDarkTheme ? 'dark' : 'default';
+        const state = mermaidBlockStates.get(block);
+        if (state && state.source === source && state.theme === theme) {
+          if (state.status === 'done') pre.hidden = true;
+          else if (state.status === 'error') pre.hidden = false;
+          return;
+        }
+        mermaidBlockStates.set(block, { source, theme, status: 'loading' });
+        block.classList.remove('is-error');
+        block.innerHTML = '<div class="ml-mermaid-loading">Mermaid 渲染中…</div>';
+        pre.hidden = true;
+        mermaidJobs.push({ pre, block, source, theme });
+        return;
+      }
       if (!pre.querySelector('.ml-code-header')) {
-        const codeEl = pre.querySelector('code');
-        const langClass = codeEl?.className ?? '';
         const match = langClass.match(/language-([\w+-]+)/);
         const lang = match ? match[1].toUpperCase() : 'TEXT';
 
@@ -525,7 +753,60 @@ export function App() {
         el.classList.remove('is-focus-block');
       }
     });
-  }, [activeTab?.html, activeTab?.activeLine, settings.focusMode, viewMode]);
+
+    if (mermaidJobs.length > 0) {
+      void (async () => {
+        try {
+          const mermaid = (await import('mermaid')).default;
+          for (const job of mermaidJobs) {
+            if (!job.block.isConnected) continue;
+            const current = mermaidBlockStates.get(job.block);
+            if (!current || current.source !== job.source || current.theme !== job.theme) continue;
+            let id = '';
+            try {
+              mermaid.initialize({
+                startOnLoad: false,
+                securityLevel: 'strict',
+                htmlLabels: false,
+                theme: job.theme === 'dark' ? 'dark' : 'default',
+              });
+              id = `ml-mermaid-${++mermaidRenderSeq}`;
+              const { svg } = await mermaid.render(id, job.source);
+              if (!job.block.isConnected) continue;
+              const latest = mermaidBlockStates.get(job.block);
+              if (!latest || latest.source !== job.source || latest.theme !== job.theme) continue;
+              job.block.innerHTML = DOMPurify.sanitize(svg, {
+                USE_PROFILES: { svg: true, svgFilters: true },
+              });
+              mermaidBlockStates.set(job.block, { ...latest, status: 'done' });
+              const lineNumber = job.pre.getAttribute('data-line-number');
+              if (lineNumber) job.block.setAttribute('data-line-number', lineNumber);
+              job.pre.hidden = true;
+            } catch (err) {
+              document.getElementById(id)?.remove();
+              if (!job.block.isConnected) continue;
+              const latest = mermaidBlockStates.get(job.block);
+              if (!latest || latest.source !== job.source || latest.theme !== job.theme) continue;
+              mermaidBlockStates.set(job.block, { ...latest, status: 'error' });
+              job.block.classList.add('is-error');
+              job.block.textContent = `Mermaid 图表渲染失败：${err instanceof Error ? err.message : String(err)}`;
+              job.pre.hidden = false;
+            }
+          }
+        } catch (err) {
+          for (const job of mermaidJobs) {
+            if (!job.block.isConnected) continue;
+            const latest = mermaidBlockStates.get(job.block);
+            if (!latest || latest.source !== job.source) continue;
+            mermaidBlockStates.set(job.block, { ...latest, status: 'error' });
+            job.block.classList.add('is-error');
+            job.block.textContent = `Mermaid 加载失败：${err instanceof Error ? err.message : String(err)}`;
+            job.pre.hidden = false;
+          }
+        }
+      })();
+    }
+  }, [activeTab?.html, activeTab?.activeLine, settings.focusMode, viewMode, isDarkTheme]);
 
   // 页内搜索高亮
   useEffect(() => {
@@ -595,6 +876,9 @@ export function App() {
         stats: rendered.stats,
         siblings: activeTab?.siblings ?? [],
         activeLine: 3,
+        viewMode: settings.defaultViewMode,
+        editorFontSizeOverride: null,
+        proseFontSizeOverride: null,
       };
       setTabs((prev) => {
         if (!afterTabId) return [...prev, newTab];
@@ -605,19 +889,16 @@ export function App() {
         return next;
       });
       setActiveTabId(newTab.id);
-      if (viewMode === 'read') {
-        setViewMode('split');
-      }
     },
-    [tabs, activeTab, viewMode],
+    [tabs, activeTab, settings.defaultViewMode],
   );
 
   const openPathInTab = useCallback(
-    async (path: string) => {
+    async (path: string): Promise<string | null> => {
       const existing = tabs.find((t) => t.filePath && t.filePath.toLowerCase() === path.toLowerCase());
       if (existing) {
         setActiveTabId(existing.id);
-        return;
+        return existing.id;
       }
       try {
         const session = await openMarkdownFile(path);
@@ -630,8 +911,10 @@ export function App() {
         });
         setActiveTabId(newTab.id);
         showToast(`已打开 ${session.fileName} (${session.encoding})`);
+        return newTab.id;
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err));
+        return null;
       }
     },
     [tabs, sessionToTabState, showToast],
@@ -734,7 +1017,12 @@ export function App() {
       } else {
         const session = await saveMarkdownDialog(activeTab.fileName, normalized);
         if (session) {
-          updateTabById(activeTab.id, () => sessionToTabState(session, activeTab.id));
+          updateTabById(activeTab.id, (prev) => ({
+            ...sessionToTabState(session, activeTab.id),
+            viewMode: prev.viewMode,
+            editorFontSizeOverride: prev.editorFontSizeOverride,
+            proseFontSizeOverride: prev.proseFontSizeOverride,
+          }));
           showToast(`已另存为 ${session.fileName}`);
         }
       }
@@ -753,7 +1041,12 @@ export function App() {
       );
       const session = await saveMarkdownDialog(activeTab.fileName, normalized);
       if (session) {
-        updateTabById(activeTab.id, () => sessionToTabState(session, activeTab.id));
+        updateTabById(activeTab.id, (prev) => ({
+          ...sessionToTabState(session, activeTab.id),
+          viewMode: prev.viewMode,
+          editorFontSizeOverride: prev.editorFontSizeOverride,
+          proseFontSizeOverride: prev.proseFontSizeOverride,
+        }));
         showToast(`已另存为 ${session.fileName}`);
       }
     } catch (err) {
@@ -860,31 +1153,261 @@ export function App() {
     (lineNumber: number) => {
       if (!activeTab) return;
       const targetMode: ViewMode = viewMode === 'read' ? 'split' : viewMode;
-      setViewMode(targetMode);
+      setActiveViewMode(targetMode);
       updateTabById(activeTab.id, (prev) => ({ ...prev, activeLine: lineNumber }));
 
-      window.requestAnimationFrame(() => {
-        const ta = editorRef.current;
-        if (!ta) return;
-        const lines = activeTab.content.split('\n');
-        const clampedLine = Math.max(1, Math.min(lineNumber, lines.length));
-        let charOffset = 0;
-        for (let i = 0; i < clampedLine - 1; i++) {
-          charOffset += lines[i].length + 1;
+      const tryJump = (attempt: number) => {
+        const editor = editorRef.current;
+        if (editor) {
+          editor.jumpToLine(lineNumber);
+          return;
         }
-        const lineEndOffset = charOffset + (lines[clampedLine - 1]?.length ?? 0);
-        ta.focus();
-        ta.setSelectionRange(charOffset, lineEndOffset);
-
-        const lineHeightPx = Math.round(settings.editorFontSize * settings.editorLineHeight);
-        ta.scrollTop = Math.max(0, (clampedLine - 5) * lineHeightPx);
-        if (gutterRef.current) {
-          gutterRef.current.scrollTop = ta.scrollTop;
+        if (attempt < 10) {
+          window.setTimeout(() => tryJump(attempt + 1), 30);
         }
-      });
+      };
+      window.requestAnimationFrame(() => tryJump(0));
     },
-    [activeTab, viewMode, updateTabById, settings.editorFontSize, settings.editorLineHeight],
+    [activeTab, viewMode, setActiveViewMode, updateTabById],
   );
+  // 阅读模式下定位行：滚动到对应源码行所在的内容块，不切换视图模式
+  const scrollReadingToLine = useCallback(
+    (line: number) => {
+      if (!activeTab) return;
+      updateTabById(activeTab.id, (prev) =>
+        prev.activeLine === line ? prev : { ...prev, activeLine: line },
+      );
+      const container = readerRef.current;
+      if (!container) return;
+      const blocks = Array.from(
+        container.querySelectorAll<HTMLElement>('.ml-prose > [data-line-number]'),
+      );
+      if (blocks.length === 0) {
+        container.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      let target = blocks[0];
+      for (const block of blocks) {
+        const blockLine = parseInt(block.getAttribute('data-line-number') ?? '0', 10);
+        if (!Number.isFinite(blockLine)) continue;
+        if (blockLine <= line) target = block;
+        else break;
+      }
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    [activeTab, updateTabById],
+  );
+
+  // 根据当前视图定位行：阅读态保持阅读并滚动，编辑 / 分屏态定位编辑器光标
+  const revealLineInActiveView = useCallback(
+    (line: number) => {
+      if (viewMode === 'read') {
+        scrollReadingToLine(line);
+        return;
+      }
+      jumpEditorToLine(line);
+    },
+    [viewMode, scrollReadingToLine, jumpEditorToLine],
+  );
+  const revealLineInActiveViewRef = useRef(revealLineInActiveView);
+  revealLineInActiveViewRef.current = revealLineInActiveView;
+
+  // Ctrl+G 定位行输入框
+  const openGotoLine = useCallback(() => {
+    setGotoLineValue(String(activeTab?.activeLine ?? 1));
+    setGotoLineOpen(true);
+  }, [activeTab?.activeLine]);
+
+  const submitGotoLine = useCallback(() => {
+    if (!activeTab) return;
+    const totalLines = Math.max(1, activeTab.content.split('\n').length);
+    const raw = gotoLineValue.trim();
+    if (!/^\d+$/.test(raw)) {
+      showToast('请输入有效的行号');
+      return;
+    }
+    const line = parseInt(raw, 10);
+    if (line < 1 || line > totalLines) {
+      showToast(`行号需在 1 - ${totalLines} 之间`);
+      return;
+    }
+    setGotoLineOpen(false);
+    revealLineInActiveView(line);
+  }, [activeTab, gotoLineValue, revealLineInActiveView, showToast]);
+
+  const openGlobalSearch = useCallback(() => {
+    setGlobalSearchQuery('');
+    setGlobalSearchOpen(true);
+  }, []);
+
+  // 打开定位行 / 全局搜索弹窗时自动聚焦输入框
+  useEffect(() => {
+    if (gotoLineOpen) {
+      const input = gotoLineInputRef.current;
+      if (input) {
+        input.focus();
+        input.select();
+      }
+    }
+  }, [gotoLineOpen]);
+
+  useEffect(() => {
+    if (globalSearchOpen) {
+      const input = globalSearchInputRef.current;
+      if (input) input.focus();
+    }
+  }, [globalSearchOpen]);
+
+  // Ctrl+P 打开时读取当前文档同级目录的 .md 内容（带缓存），避免每次输入都读盘
+  useEffect(() => {
+    if (!globalSearchOpen) return;
+    const currentTab = activeTab;
+    if (!currentTab) {
+      setSiblingSearchDocs([]);
+      setSiblingSearchLoading(false);
+      return;
+    }
+    const siblings = currentTab.siblings ?? [];
+    const openPaths = new Set(
+      tabs
+        .map((tab) => tab.filePath?.toLowerCase())
+        .filter((value): value is string => Boolean(value)),
+    );
+    const cache = siblingContentCacheRef.current;
+    const collectCached = () =>
+      siblings
+        .map((item) => cache.get(item.path.toLowerCase()))
+        .filter((item): item is { path: string; fileName: string; content: string } => Boolean(item));
+
+    const missing = siblings.filter(
+      (item) => !openPaths.has(item.path.toLowerCase()) && !cache.has(item.path.toLowerCase()),
+    );
+    setSiblingSearchDocs(collectCached());
+    if (missing.length === 0) {
+      setSiblingSearchLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setSiblingSearchLoading(true);
+    void (async () => {
+      await Promise.all(
+        missing.map(async (item) => {
+          try {
+            const session = await openMarkdownFile(item.path);
+            cache.set(item.path.toLowerCase(), {
+              path: item.path,
+              fileName: item.name,
+              content: session.content,
+            });
+          } catch {
+            // 无法读取的同级文件忽略
+          }
+        }),
+      );
+      if (cancelled) return;
+      setSiblingSearchDocs(collectCached());
+      setSiblingSearchLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [globalSearchOpen, activeTab?.id, activeTab?.siblings, tabs]);
+
+  const searchSourceDocs = useMemo<SearchSourceDocument[]>(() => {
+    if (!globalSearchOpen) return [];
+    const docs: SearchSourceDocument[] = [];
+    const seen = new Set<string>();
+    for (const tab of tabs) {
+      const key = (tab.filePath ?? `tab:${tab.id}`).toLowerCase();
+      seen.add(key);
+      docs.push({
+        id: `tab:${tab.id}`,
+        tabId: tab.id,
+        filePath: tab.filePath,
+        fileName: tab.fileName,
+        content: tab.content,
+        source: 'open',
+      });
+    }
+    const siblingPaths = new Set(
+      (activeTab?.siblings ?? []).map((item) => item.path.toLowerCase()),
+    );
+    for (const item of siblingSearchDocs) {
+      const key = item.path.toLowerCase();
+      if (seen.has(key) || !siblingPaths.has(key)) continue;
+      seen.add(key);
+      docs.push({
+        id: `sibling:${item.path}`,
+        filePath: item.path,
+        fileName: item.fileName,
+        content: item.content,
+        source: 'sibling',
+      });
+    }
+    return docs;
+  }, [globalSearchOpen, tabs, activeTab?.siblings, siblingSearchDocs]);
+
+  const globalSearchTerms = useMemo(
+    () => extractSearchTerms(globalSearchQuery),
+    [globalSearchQuery],
+  );
+
+  const globalSearchResults = useMemo<SearchDocumentHit[]>(
+    () => searchDocuments(globalSearchQuery, searchSourceDocs),
+    [globalSearchQuery, searchSourceDocs],
+  );
+
+  const revealSearchHit = useCallback(
+    async (hit: SearchDocumentHit, line: number) => {
+      setGlobalSearchOpen(false);
+      const doc = hit.document;
+      const targetTabId = doc.tabId ?? null;
+      if (targetTabId) {
+        if (activeTabId === targetTabId) {
+          revealLineInActiveViewRef.current(line);
+        } else {
+          pendingRevealRef.current = { tabId: targetTabId, line };
+          setActiveTabId(targetTabId);
+        }
+        return;
+      }
+      if (!doc.filePath) return;
+      const existing = tabs.find(
+        (tab) => tab.filePath && tab.filePath.toLowerCase() === doc.filePath!.toLowerCase(),
+      );
+      if (existing) {
+        if (activeTabId === existing.id) {
+          revealLineInActiveViewRef.current(line);
+        } else {
+          pendingRevealRef.current = { tabId: existing.id, line };
+          setActiveTabId(existing.id);
+        }
+        return;
+      }
+      const openedTabId = await openPathInTab(doc.filePath);
+      if (!openedTabId) return;
+      pendingRevealRef.current = { tabId: openedTabId, line };
+      window.setTimeout(() => {
+        const pending = pendingRevealRef.current;
+        if (pending && pending.tabId === openedTabId) {
+          pendingRevealRef.current = null;
+          revealLineInActiveViewRef.current(pending.line);
+        }
+      }, 160);
+    },
+    [activeTabId, openPathInTab, tabs],
+  );
+
+  // 切换 / 新打开页签后执行待定位行跳转
+  useEffect(() => {
+    const pending = pendingRevealRef.current;
+    if (!pending || !activeTab || activeTab.id !== pending.tabId) return;
+    pendingRevealRef.current = null;
+    const timer = window.setTimeout(() => {
+      revealLineInActiveViewRef.current(pending.line);
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [activeTab?.id]);
 
   // 阅读区滚动：按视口顶部命中的最近标题同步大纲选中；滚动帧节流避免高频 setState
   const handleReaderScroll = useCallback(() => {
@@ -1028,23 +1551,12 @@ export function App() {
     [jumpEditorToLine, showToast],
   );
 
-  // 编辑器快捷插入与包裹
+  // 编辑器快捷插入与包裹（由 SourceEditor 在选区上执行）
   const insertAroundSelection = useCallback(
     (prefix: string, suffix = '', placeholder = '文本') => {
-      const ta = editorRef.current;
-      if (!ta || !activeTab) return;
-      const start = ta.selectionStart;
-      const end = ta.selectionEnd;
-      const selected = activeTab.content.slice(start, end) || placeholder;
-      const next =
-        activeTab.content.slice(0, start) + prefix + selected + suffix + activeTab.content.slice(end);
-      updateTabById(activeTab.id, (prev) => ({ ...prev, content: next }));
-      window.requestAnimationFrame(() => {
-        ta.focus();
-        ta.setSelectionRange(start + prefix.length, start + prefix.length + selected.length);
-      });
+      editorRef.current?.insertAroundSelection(prefix, suffix, placeholder);
     },
-    [activeTab, updateTabById],
+    [],
   );
 
   const insertGridTable = useCallback(
@@ -1061,73 +1573,11 @@ export function App() {
     [insertAroundSelection],
   );
 
-  // 编辑器按键拦截：支持 Tab 缩进与括号/引号/Markdown 符号自动成对补全
-  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!activeTab) return;
-    const ta = e.currentTarget;
-    const start = ta.selectionStart;
-    const end = ta.selectionEnd;
-
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      const spaces = ' '.repeat(settings.tabSize);
-      const next = activeTab.content.slice(0, start) + spaces + activeTab.content.slice(end);
-      updateTabById(activeTab.id, (prev) => ({ ...prev, content: next }));
-      window.requestAnimationFrame(() => {
-        ta.setSelectionRange(start + spaces.length, start + spaces.length);
-      });
-      return;
-    }
-
-    const closeChar = PAIR_MAP[e.key];
-    if (!closeChar) return;
-
-    const isBracket = e.key === '(' || e.key === '[' || e.key === '{';
-    const isQuote = e.key === '"' || e.key === "'";
-    const isMd = e.key === '*' || e.key === '`' || e.key === '=' || e.key === '~';
-
-    if (
-      (isBracket && !settings.autoPairBracket) ||
-      (isQuote && !settings.autoPairQuote) ||
-      (isMd && !settings.autoPairMarkdown)
-    ) {
-      return;
-    }
-
-    if (isMd && start === end && e.key !== '`') {
-      return;
-    }
-
-    e.preventDefault();
-    const selected = activeTab.content.slice(start, end);
-    const next =
-      activeTab.content.slice(0, start) + e.key + selected + closeChar + activeTab.content.slice(end);
-    updateTabById(activeTab.id, (prev) => ({ ...prev, content: next }));
-    window.requestAnimationFrame(() => {
-      ta.setSelectionRange(start + 1, start + 1 + selected.length);
-    });
-  };
-
-  // 更新光标所在行号 + 打字机模式自动居中滚动
-  const syncEditorCursorLine = (ta: HTMLTextAreaElement) => {
-    if (!activeTab) return;
-    const pos = ta.selectionStart;
-    const line = activeTab.content.slice(0, pos).split('\n').length;
-    if (line !== activeTab.activeLine) {
-      updateTabById(activeTab.id, (prev) => ({ ...prev, activeLine: line }));
-    }
-    if (settings.typewriterMode) {
-      const lineHeightPx = Math.round(settings.editorFontSize * settings.editorLineHeight);
-      const targetScroll = line * lineHeightPx - ta.clientHeight * 0.42;
-      if (Math.abs(ta.scrollTop - targetScroll) > lineHeightPx * 1.2) {
-        ta.scrollTo({ top: Math.max(0, targetScroll), behavior: 'smooth' });
-      }
-    }
-  };
-
   // 全局快捷键监听
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      // 让 CodeMirror 等聚焦控件先处理自己的快捷键（如编辑器内查找 / 撤销 / 加粗）
+      if (e.defaultPrevented) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
@@ -1147,9 +1597,26 @@ export function App() {
       } else if (mod && key === 'w') {
         e.preventDefault();
         if (activeTab) handleCloseTab(activeTab.id);
+      } else if (mod && (key === '=' || key === '+' || e.code === 'NumpadAdd')) {
+        e.preventDefault();
+        adjustFontSize(1);
+      } else if (mod && (key === '-' || key === '_' || e.code === 'NumpadSubtract')) {
+        e.preventDefault();
+        adjustFontSize(-1);
+      } else if (mod && (key === '0' || e.code === 'Numpad0')) {
+        e.preventDefault();
+        adjustFontSize('reset');
+      } else if (mod && key === 'g') {
+        e.preventDefault();
+        openGotoLine();
+      } else if (mod && key === 'p') {
+        e.preventDefault();
+        openGlobalSearch();
       } else if (mod && key === 'e') {
         e.preventDefault();
-        setViewMode((m) => (m === 'read' ? 'split' : m === 'split' ? 'edit' : 'read'));
+        const nextMode: ViewMode =
+          viewMode === 'read' ? 'split' : viewMode === 'split' ? 'edit' : 'read';
+        setActiveViewMode(nextMode);
       } else if (mod && key === 'f') {
         e.preventDefault();
         setSearchOpen(true);
@@ -1188,6 +1655,11 @@ export function App() {
     activeTabId,
     lightbox,
     searchOpen,
+    viewMode,
+    setActiveViewMode,
+    adjustFontSize,
+    openGotoLine,
+    openGlobalSearch,
   ]);
 
   const filteredSiblings = useMemo(() => {
@@ -1197,22 +1669,134 @@ export function App() {
     return list.filter((f) => f.name.toLowerCase().includes(q));
   }, [activeTab?.siblings, fileFilter]);
 
+  const fileTreeCards = useMemo(
+    () =>
+      settings.multiFileTreeCards
+        ? buildFileTreeCards(tabs, settings.showDirectoryTree)
+        : [],
+    [settings.multiFileTreeCards, settings.showDirectoryTree, tabs],
+  );
+  const tabColorByTabId = useMemo(() => buildTabColorMap(fileTreeCards), [fileTreeCards]);
+  const activeDocDir = activeTab
+    ? activeTab.filePath
+      ? directoryOfFile(activeTab.filePath)
+      : activeTab.dirPath
+    : '';
+
+  const renderFlatFiles = (items: SiblingFile[], emptyHint: string) => {
+    if (items.length === 0) {
+      return <div className="ml-empty-hint">{emptyHint}</div>;
+    }
+    return items.map((item) => {
+      const isCurrent =
+        Boolean(activeTab?.filePath) &&
+        item.path.toLowerCase() === (activeTab?.filePath ?? '').toLowerCase();
+      return (
+        <button
+          key={item.path}
+          type="button"
+          className={`ml-file-item ${isCurrent ? 'is-active' : ''}`}
+          onClick={() => void openPathInTab(item.path)}
+          title={item.path}
+        >
+          <Icon name="file" size={13} />
+          <span className="ml-file-name">{item.name}</span>
+        </button>
+      );
+    });
+  };
+
+  const cardSiblings = (card: FileTreeCard): SiblingFile[] => {
+    const merged = new Map<string, SiblingFile>();
+    for (const tabId of card.tabIds) {
+      const tab = tabs.find((item) => item.id === tabId);
+      for (const sibling of tab?.siblings ?? []) {
+        const key = sibling.path.toLowerCase();
+        if (!merged.has(key)) merged.set(key, sibling);
+      }
+    }
+    const q = fileFilter.trim().toLowerCase();
+    return [...merged.values()]
+      .sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+      .filter((item) => !q || item.name.toLowerCase().includes(q));
+  };
+
   const tabSummaries: DocTabSummary[] = useMemo(
     () =>
-      tabs.map((t) => ({
-        id: t.id,
-        fileName: t.fileName,
-        filePath: t.filePath,
-        dirty: t.content !== t.savedContent,
-        encoding: t.encoding,
-      })),
-    [tabs],
+      tabs.map((t) => {
+        const color = settings.multiFileTreeCards ? tabColorByTabId.get(t.id) : undefined;
+        return {
+          id: t.id,
+          fileName: t.fileName,
+          filePath: t.filePath,
+          dirty: t.content !== t.savedContent,
+          encoding: t.encoding,
+          ...(color ? { color } : {}),
+        };
+      }),
+    [tabs, settings.multiFileTreeCards, tabColorByTabId],
   );
 
-  const editorLineCount = useMemo(() => {
-    if (!activeTab) return 1;
-    return Math.max(1, activeTab.content.split('\n').length);
-  }, [activeTab?.content]);
+  const handleSidebarResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    sidebarResizeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startWidth: sidebarWidth,
+      width: sidebarWidth,
+    };
+  };
+
+  const handleSidebarResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = sidebarResizeRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    const zoom = settings.uiZoom / 100;
+    const next = Math.min(
+      560,
+      Math.max(160, Math.round(state.startWidth + (e.clientX - state.startX) / zoom)),
+    );
+    state.width = next;
+    setSidebarWidth(next);
+  };
+
+  const finishSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = sidebarResizeRef.current;
+    if (!state) return;
+    sidebarResizeRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(state.pointerId);
+    } catch {
+      // ignore release errors
+    }
+    updateSettings({ ...settings, leftSidebarWidth: state.width });
+  };
+
+  // 平铺卡片模式下实时聚焦当前文档（目录树模式由 SidebarDirectoryTree 自行展开并滚动）
+  useEffect(() => {
+    if (!leftOpen || !settings.focusActiveInTree) return;
+    if (!settings.multiFileTreeCards || settings.showDirectoryTree) return;
+    const container = sidebarRef.current;
+    if (!container) return;
+    const timer = window.setTimeout(() => {
+      const row = container.querySelector<HTMLElement>('.ml-file-item.is-active');
+      row?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [
+    leftOpen,
+    settings.focusActiveInTree,
+    settings.multiFileTreeCards,
+    settings.showDirectoryTree,
+    activeTab?.id,
+    activeTab?.filePath,
+  ]);
+
+  const resetSidebarWidth = () => {
+    setSidebarWidth(240);
+    updateSettings({ ...settings, leftSidebarWidth: 240 });
+  };
 
   const cycleStatsUnit = () => {
     const order: StatsUnit[] = ['words', 'chars', 'charsWithSpaces', 'paragraphs'];
@@ -1381,14 +1965,14 @@ export function App() {
 
         <div className="ml-toolbar-sep" />
 
-        {/* 中部：阅读/分屏/源码三态切换器 + 版心行宽 + 打字机/专注模式 */}
+        {/* 中部：阅读/分屏/编辑三态切换器 + 版心行宽 + 打字机/专注模式 */}
         <div className="ml-toolbar-group">
           <div className="ml-mode-segmented" role="group" aria-label="视图模式切换">
             <button
               type="button"
               className={`ml-seg-btn ${viewMode === 'read' ? 'is-active' : ''}`}
-              onClick={() => setViewMode('read')}
-              title="纯净阅读模式 (双击正文任意段落可跳入对应源码行)"
+              onClick={() => setActiveViewMode('read')}
+              title="纯净阅读模式 (双击正文任意段落可跳入编辑)"
             >
               <Icon name="eye" size={14} />
               <span>阅读</span>
@@ -1396,7 +1980,7 @@ export function App() {
             <button
               type="button"
               className={`ml-seg-btn ${viewMode === 'split' ? 'is-active' : ''}`}
-              onClick={() => setViewMode('split')}
+              onClick={() => setActiveViewMode('split')}
               title="左编右读实时分屏模式 (Ctrl+E)"
             >
               <Icon name="columns" size={14} />
@@ -1405,11 +1989,11 @@ export function App() {
             <button
               type="button"
               className={`ml-seg-btn ${viewMode === 'edit' ? 'is-active' : ''}`}
-              onClick={() => setViewMode('edit')}
-              title="专注源码编辑模式"
+              onClick={() => setActiveViewMode('edit')}
+              title="专注编辑模式"
             >
               <Icon name="edit" size={14} />
-              <span>源码</span>
+              <span>编辑</span>
             </button>
           </div>
 
@@ -1470,7 +2054,7 @@ export function App() {
 
         <div className="ml-toolbar-spacer" />
 
-        {/* 右侧：内嵌搜索框、快速主题选择、大纲与设置按钮 */}
+        {/* 右侧：内嵌搜索框与大纲开关（主题与偏好设置统一收进设置弹窗） */}
         <div className="ml-toolbar-group">
           <div className={`ml-filter-box ${searchOpen || searchQuery ? 'is-active' : ''}`}>
             <Icon name="search" size={13} />
@@ -1494,33 +2078,6 @@ export function App() {
             )}
           </div>
 
-          {/* 主题快速选择器 */}
-          <select
-            className="ml-theme-select"
-            value={effectiveTheme}
-            onChange={(e) => {
-              const themeId = e.target.value as ThemeId;
-              const selectedGroup = THEME_OPTIONS.find((t) => t.id === themeId)?.group;
-              updateSettings({
-                ...settings,
-                followSystemTheme: false,
-                theme: themeId,
-                ...(selectedGroup === 'light'
-                  ? { lightTheme: themeId }
-                  : selectedGroup === 'dark'
-                    ? { darkTheme: themeId }
-                    : {}),
-              });
-            }}
-            title="快速切换排版主题"
-          >
-            {THEME_OPTIONS.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-
           <button
             type="button"
             className={`ml-tool-btn ${rightOpen ? 'is-active' : ''}`}
@@ -1529,27 +2086,74 @@ export function App() {
           >
             <Icon name="sidebar-right" size={15} />
           </button>
-
-          <button
-            type="button"
-            className="ml-tool-btn"
-            title="偏好设置 (Ctrl+,)"
-            onClick={() => setSettingsOpen(true)}
-          >
-            <Icon name="settings" size={15} />
-          </button>
         </div>
       </div>
 
       {/* 3. 主工作台：左侧同级文件树 + 中央画布 + 右侧浮动大纲 */}
       <div className="ml-body">
         {leftOpen && activeTab && (
-          <aside className="ml-sidebar-left">
+          <aside
+            ref={sidebarRef}
+            className="ml-sidebar-left"
+            style={{ width: `${sidebarWidth}px` }}
+          >
             <div className="ml-panel-header">
-              <span>同级目录文档</span>
-              <span className="ml-badge-count">{activeTab.siblings.length}</span>
+              <span>
+                {settings.multiFileTreeCards
+                  ? '文件树卡片'
+                  : settings.showDirectoryTree
+                    ? '文档目录'
+                    : '同级目录文档'}
+              </span>
+              <div className="ml-panel-header-actions">
+                {(settings.showDirectoryTree || settings.multiFileTreeCards) && (
+                  <button
+                    type="button"
+                    className={`ml-panel-icon-btn ${settings.focusActiveInTree ? 'is-active' : ''}`}
+                    aria-pressed={settings.focusActiveInTree}
+                    title={
+                      settings.focusActiveInTree
+                        ? '关闭实时聚焦当前文档'
+                        : '实时聚焦当前文档（自动展开并定位）'
+                    }
+                    onClick={() =>
+                      updateSettings({
+                        ...settings,
+                        focusActiveInTree: !settings.focusActiveInTree,
+                      })
+                    }
+                  >
+                    <Icon name="locate" size={14} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`ml-panel-icon-btn ${settings.showDirectoryTree ? 'is-active' : ''}`}
+                  aria-pressed={settings.showDirectoryTree}
+                  title={settings.showDirectoryTree ? '隐藏目录树' : '显示目录树（按需懒加载）'}
+                  onClick={() =>
+                    updateSettings({ ...settings, showDirectoryTree: !settings.showDirectoryTree })
+                  }
+                >
+                  <Icon name="folder-tree" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={`ml-panel-icon-btn ${settings.multiFileTreeCards ? 'is-active' : ''}`}
+                  aria-pressed={settings.multiFileTreeCards}
+                  title={settings.multiFileTreeCards ? '关闭多文件树卡片' : '开启多文件树卡片'}
+                  onClick={() =>
+                    updateSettings({
+                      ...settings,
+                      multiFileTreeCards: !settings.multiFileTreeCards,
+                    })
+                  }
+                >
+                  <Icon name="cards" size={14} />
+                </button>
+              </div>
             </div>
-            {activeTab.dirPath && (
+            {!settings.multiFileTreeCards && activeTab.dirPath && (
               <div className="ml-dir-path" title={activeTab.dirPath}>
                 {activeTab.dirPath}
               </div>
@@ -1557,38 +2161,82 @@ export function App() {
             <div className="ml-sidebar-search">
               <input
                 type="text"
-                placeholder="筛选文件名…"
+                placeholder={
+                  settings.showDirectoryTree ? '筛选已加载的文件…' : '筛选文件名…'
+                }
                 value={fileFilter}
                 onChange={(e) => setFileFilter(e.target.value)}
               />
             </div>
-            <div className="ml-file-list">
-              {filteredSiblings.length === 0 ? (
-                <div className="ml-empty-hint">
-                  {activeTab.filePath
-                    ? '没有匹配的同级 .md 文件'
-                    : '点击「打开」加载本地 .md 文件后，此处将自动列出同目录下的全部 Markdown 文档。'}
-                </div>
-              ) : (
-                filteredSiblings.map((item) => {
-                  const isCurrent =
-                    activeTab.filePath &&
-                    item.path.toLowerCase() === activeTab.filePath.toLowerCase();
-                  return (
-                    <button
-                      key={item.path}
-                      type="button"
-                      className={`ml-file-item ${isCurrent ? 'is-active' : ''}`}
-                      onClick={() => void openPathInTab(item.path)}
-                      title={item.path}
+            {settings.multiFileTreeCards && fileTreeCards.length > 0 ? (
+              <div className="ml-tree-cards">
+                {fileTreeCards.map((card) => (
+                  <div className="ml-tree-card" key={card.id}>
+                    <div
+                      className="ml-tree-card-header"
+                      title={card.rootPath}
+                      style={{
+                        backgroundColor: `color-mix(in srgb, ${card.color} 22%, var(--ml-bg-panel))`,
+                        borderBottomColor: `color-mix(in srgb, ${card.color} 45%, var(--ml-border))`,
+                      }}
                     >
-                      <Icon name="file" size={13} />
-                      <span className="ml-file-name">{item.name}</span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                      <Icon name="folder" size={13} />
+                      <span className="ml-tree-card-name">{card.rootName}</span>
+                    </div>
+                    <div className="ml-tree-card-body">
+                      {settings.showDirectoryTree ? (
+                        <SidebarDirectoryTree
+                          key={`${card.id}:${card.rootPath}`}
+                          rootPath={card.rootPath}
+                          activeFilePath={activeTab.filePath}
+                          filter={fileFilter}
+                          focusActive={settings.focusActiveInTree}
+                          hideRoot
+                          onOpenFile={(path) => void openPathInTab(path)}
+                        />
+                      ) : (
+                        renderFlatFiles(
+                          cardSiblings(card),
+                          fileFilter.trim() ? '没有匹配的同级 .md 文件' : '该目录暂无 Markdown 文件',
+                        )
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : settings.showDirectoryTree && activeDocDir ? (
+              <div className="ml-file-list ml-dir-tree-list">
+                <SidebarDirectoryTree
+                  key={activeDocDir}
+                  rootPath={activeDocDir}
+                  activeFilePath={activeTab.filePath}
+                  filter={fileFilter}
+                  focusActive={settings.focusActiveInTree}
+                  onOpenFile={(path) => void openPathInTab(path)}
+                />
+              </div>
+            ) : (
+              <div className="ml-file-list">
+                {renderFlatFiles(
+                  filteredSiblings,
+                  activeTab.filePath
+                    ? '没有匹配的同级 .md 文件'
+                    : '点击「打开」加载本地 .md 文件后，此处将自动列出同目录下的全部 Markdown 文档。',
+                )}
+              </div>
+            )}
+            <div
+              className="ml-sidebar-resizer"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="调整左侧边栏宽度"
+              title="拖拽调整侧栏宽度，双击恢复默认"
+              onPointerDown={handleSidebarResizeDown}
+              onPointerMove={handleSidebarResizeMove}
+              onPointerUp={finishSidebarResize}
+              onPointerCancel={finishSidebarResize}
+              onDoubleClick={resetSidebarWidth}
+            />
           </aside>
         )}
 
@@ -1763,63 +2411,29 @@ export function App() {
                 </div>
               </div>
 
-              {/* 编辑器主体（左侧行号水槽 + 右侧源码编辑区） */}
+              {/* 编辑器主体：CodeMirror 6 Markdown 源码编辑器（行号 / 语法高亮 / 查找替换 / 撤销重做） */}
               <div className="ml-editor-body">
-                {settings.editorLineNumbers !== 'off' && (
-                  <div
-                    ref={gutterRef}
-                    className="ml-editor-gutter"
-                    style={{
-                      fontSize: `${settings.editorFontSize}px`,
-                      lineHeight: settings.editorLineHeight,
-                    }}
-                    aria-hidden="true"
-                  >
-                    {Array.from({ length: editorLineCount }, (_, idx) => {
-                      const ln = idx + 1;
-                      const isActive = ln === activeTab.activeLine;
-                      const showLabel =
-                        settings.editorLineNumbers === 'full' ||
-                        ln === 1 ||
-                        ln % 10 === 0 ||
-                        isActive;
-                      return (
-                        <div
-                          key={ln}
-                          className={`ml-gutter-line ${isActive ? 'is-active' : ''}`}
-                        >
-                          {showLabel ? ln : '·'}
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                <textarea
+                <SourceEditor
+                  key={activeTab.id}
                   ref={editorRef}
-                  className="ml-editor-textarea"
+                  tabId={activeTab.id}
                   value={activeTab.content}
-                  wrap={settings.editorWordWrap ? 'soft' : 'off'}
-                  style={{
-                    fontSize: `${settings.editorFontSize}px`,
-                    lineHeight: settings.editorLineHeight,
-                    tabSize: settings.tabSize,
+                  fontSize={effectiveEditorFontSize}
+                  lineHeight={settings.editorLineHeight}
+                  lineNumbers={settings.editorLineNumbers}
+                  wordWrap={settings.editorWordWrap}
+                  tabSize={settings.tabSize}
+                  autoPairBracket={settings.autoPairBracket}
+                  autoPairQuote={settings.autoPairQuote}
+                  autoPairMarkdown={settings.autoPairMarkdown}
+                  typewriterMode={settings.typewriterMode}
+                  dark={isDarkTheme}
+                  onChange={handleEditorChange}
+                  onCursorLine={handleEditorCursorLine}
+                  onFocus={() => {
+                    lastFocusPaneRef.current = 'editor';
                   }}
-                  onChange={(e) => {
-                    const nextText = e.target.value;
-                    updateTabById(activeTab.id, (prev) => ({ ...prev, content: nextText }));
-                    syncEditorCursorLine(e.currentTarget);
-                  }}
-                  onClick={(e) => syncEditorCursorLine(e.currentTarget)}
-                  onKeyUp={(e) => syncEditorCursorLine(e.currentTarget)}
-                  onKeyDown={handleEditorKeyDown}
-                  onScroll={(e) => {
-                    if (gutterRef.current) {
-                      gutterRef.current.scrollTop = e.currentTarget.scrollTop;
-                    }
-                  }}
-                  spellCheck={false}
-                  placeholder="在此输入 Markdown 内容…"
+                  onGoToLine={openGotoLine}
                 />
               </div>
             </section>
@@ -1829,6 +2443,9 @@ export function App() {
             <section
               ref={readerRef}
               className={`ml-reader-pane ${settings.pageWidthMode === 'full' ? 'is-full' : ''}`}
+              onMouseDown={() => {
+                lastFocusPaneRef.current = 'prose';
+              }}
               onScroll={handleReaderScroll}
               onClick={(e) => void handleReaderClick(e)}
               onDoubleClick={handleReaderDoubleClick}
@@ -1838,6 +2455,7 @@ export function App() {
                   'ml-prose',
                   settings.pageWidthMode === 'full' ? 'is-full' : '',
                   settings.showBlockLineBadge ? 'show-line-badge' : '',
+                  settings.readerLineNumbers ? 'show-reader-ln' : '',
                   settings.showHeadingAnchor ? 'show-heading-anchor' : '',
                   settings.codeBlockLineNumbers ? 'show-code-ln' : '',
                   settings.wrapCodeBlocks ? 'wrap-code' : '',
@@ -1848,7 +2466,7 @@ export function App() {
                 style={{
                   maxWidth: PAGE_WIDTH_MAP[settings.pageWidthMode].cssMaxWidth,
                   fontFamily: FONT_PRESET_MAP[settings.proseFontFamily].cssValue,
-                  fontSize: `${settings.proseFontSize}px`,
+                  fontSize: `${effectiveProseFontSize}px`,
                   lineHeight: settings.proseLineHeight,
                 }}
                 dangerouslySetInnerHTML={{ __html: activeTab.html }}
@@ -2026,6 +2644,182 @@ export function App() {
         </div>
       )}
 
+      {/* 6.5 定位行弹窗 (Ctrl+G) */}
+      {gotoLineOpen && activeTab && (
+        <div className="ml-goto-overlay" onMouseDown={() => setGotoLineOpen(false)}>
+          <div className="ml-goto-box" onMouseDown={(e) => e.stopPropagation()}>
+            <span className="ml-goto-label">定位到行</span>
+            <input
+              ref={gotoLineInputRef}
+              className="ml-goto-input"
+              type="text"
+              inputMode="numeric"
+              value={gotoLineValue}
+              onChange={(e) => setGotoLineValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  submitGotoLine();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setGotoLineOpen(false);
+                }
+              }}
+              placeholder={`1 - ${Math.max(1, activeTab.content.split('\n').length)}`}
+              aria-label="行号"
+            />
+            <span className="ml-goto-total">
+              / {Math.max(1, activeTab.content.split('\n').length)} 行
+            </span>
+            <button type="button" className="ml-goto-submit" onClick={submitGotoLine}>
+              跳转
+            </button>
+            <button
+              type="button"
+              className="ml-goto-cancel"
+              title="关闭 (Esc)"
+              onClick={() => setGotoLineOpen(false)}
+            >
+              <Icon name="close" size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 6.6 全文档搜索弹窗 (Ctrl+P)：当前打开的全部文档 + 当前文档同级目录文档 */}
+      {globalSearchOpen && (
+        <div className="ml-global-search-backdrop" onMouseDown={() => setGlobalSearchOpen(false)}>
+          <div
+            className="ml-global-search-panel"
+            role="dialog"
+            aria-modal="true"
+            aria-label="全文档搜索"
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <div className="ml-global-search-input-row">
+              <Icon name="search" size={15} />
+              <input
+                ref={globalSearchInputRef}
+                className="ml-global-search-input"
+                type="text"
+                value={globalSearchQuery}
+                onChange={(e) => setGlobalSearchQuery(e.target.value)}
+                placeholder="搜索标题与正文（当前打开的文档 + 当前文档同级目录文档）…"
+                aria-label="全文档搜索关键词"
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setGlobalSearchOpen(false);
+                  } else if (e.key === 'Enter') {
+                    const first = globalSearchResults[0];
+                    if (first) {
+                      e.preventDefault();
+                      const line = first.blocks[0]?.line ?? 1;
+                      void revealSearchHit(first, line);
+                    }
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="ml-global-search-close"
+                title="关闭 (Esc)"
+                onClick={() => setGlobalSearchOpen(false)}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+            <div className="ml-global-search-status">
+              {siblingSearchLoading && <span>正在读取同级目录文档…</span>}
+              {!siblingSearchLoading && globalSearchQuery.trim() && (
+                <span>
+                  找到 {globalSearchResults.length} 个文档 ·{' '}
+                  {globalSearchResults.reduce((sum, item) => sum + item.blocks.length, 0)} 处内容匹配
+                </span>
+              )}
+              {!siblingSearchLoading && !globalSearchQuery.trim() && (
+                <span>
+                  可搜索 {searchSourceDocs.length} 个文档，支持空格分隔多个关键词（须同时命中）
+                </span>
+              )}
+            </div>
+            <div className="ml-global-search-results">
+              {!globalSearchQuery.trim() ? (
+                <div className="ml-global-search-empty">
+                  输入标题、标题行或正文关键词开始搜索；结果按匹配度（文件名 / 标题 / 正文频次）排序。
+                </div>
+              ) : globalSearchResults.length === 0 ? (
+                <div className="ml-global-search-empty">
+                  {siblingSearchLoading ? '正在检索…' : '未找到匹配的标题或正文内容'}
+                </div>
+              ) : (
+                globalSearchResults.map((result) => {
+                  const headerLine = result.blocks[0]?.line ?? 1;
+                  return (
+                    <div className="ml-global-search-result" key={result.document.id}>
+                      <button
+                        type="button"
+                        className="ml-global-search-file"
+                        onClick={() => void revealSearchHit(result, headerLine)}
+                        title={result.document.filePath ?? result.document.fileName}
+                      >
+                        <Icon name="file" size={13} />
+                        <span className="ml-global-search-file-name">
+                          <HighlightText text={result.document.fileName} terms={globalSearchTerms} />
+                        </span>
+                        <span className="ml-global-search-badge">
+                          {result.document.source === 'open' ? '已打开' : '同级目录'}
+                        </span>
+                        {result.titleMatched && (
+                          <span className="ml-global-search-title-flag">标题匹配</span>
+                        )}
+                        <span className="ml-global-search-score">相关度 {result.score}</span>
+                      </button>
+                      {result.document.filePath && (
+                        <div className="ml-global-search-path">{result.document.filePath}</div>
+                      )}
+                      {result.blocks.length === 0 ? (
+                        <div className="ml-global-search-title-only">
+                          仅文件名 / 标题命中，正文中无匹配块
+                        </div>
+                      ) : (
+                        result.blocks.map((block) => (
+                          <button
+                            type="button"
+                            key={`${result.document.id}-${block.line}`}
+                            className="ml-global-search-match"
+                            onClick={() => void revealSearchHit(result, block.line)}
+                          >
+                            <span className="ml-global-search-line">L{block.line}</span>
+                            <span className="ml-global-search-snippet">
+                              <HighlightText
+                                text={buildSnippet(block.text, globalSearchTerms)}
+                                terms={globalSearchTerms}
+                              />
+                            </span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {fontSizeTip && (
+        <div className="ml-fontsize-tip" role="status" aria-live="polite">
+          <span>
+            {fontSizeTip.target === 'prose' ? '阅读字号' : '编辑区字号'}{' '}
+            <strong>{fontSizeTip.size}px</strong>
+          </span>
+          <span className="ml-fontsize-tip-default">
+            默认 {fontSizeTip.defaultSize}px · Ctrl+0 还原
+          </span>
+        </div>
+      )}
       {toast && <div className="ml-toast">{toast}</div>}
     </div>
   );

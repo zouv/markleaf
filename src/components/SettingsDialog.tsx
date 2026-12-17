@@ -391,6 +391,20 @@ export default function SettingsDialog({
 
                   <label className="ml-setting-row">
                     <div>
+                      <div className="ml-setting-label">阅读区显示源码行号</div>
+                      <div className="ml-settings-note">
+                        在渲染后的文档左侧按块显示对应的 Markdown 源码起始行号
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.readerLineNumbers}
+                      onChange={(e) => update('readerLineNumbers', e.target.checked)}
+                    />
+                  </label>
+
+                  <label className="ml-setting-row">
+                    <div>
                       <div className="ml-setting-label">鼠标悬停段落显示源码行号角标 (L1, L2…)</div>
                       <div className="ml-settings-note">提示双击该段落将跳转到编辑器的具体行号</div>
                     </div>
@@ -420,22 +434,41 @@ export default function SettingsDialog({
               <>
                 <div className="ml-settings-section">
                   <h4>源码编辑器显示与排版</h4>
-                  <div className="ml-setting-row">
+                  <label className="ml-setting-row">
                     <div>
-                      <div className="ml-setting-label">编辑器行号显示模式</div>
+                      <div className="ml-setting-label">显示行号</div>
                       <div className="ml-settings-note">
-                        支持完整行号、MarkText 经典稀疏行号（仅显示第 1 行与每 10 行）或隐藏行号
+                        在编辑区左侧行号水槽显示行号；关闭后隐藏行号水槽
                       </div>
                     </div>
-                    <select
-                      value={draft.editorLineNumbers}
-                      onChange={(e) => update('editorLineNumbers', e.target.value as LineNumbersMode)}
-                    >
-                      <option value="full">完整行号 (1, 2, 3…)</option>
-                      <option value="sparse">稀疏书页行号 (1, 10, 20… · MarkText 风格)</option>
-                      <option value="off">隐藏行号</option>
-                    </select>
-                  </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.editorLineNumbers !== 'off'}
+                      onChange={(e) =>
+                        update('editorLineNumbers', e.target.checked ? 'full' : 'off')
+                      }
+                    />
+                  </label>
+
+                  {draft.editorLineNumbers !== 'off' && (
+                    <div className="ml-setting-row">
+                      <div>
+                        <div className="ml-setting-label">行号显示模式</div>
+                        <div className="ml-settings-note">
+                          支持完整行号或 MarkText 经典稀疏行号（仅显示第 1 行与每 10 行）
+                        </div>
+                      </div>
+                      <select
+                        value={draft.editorLineNumbers === 'sparse' ? 'sparse' : 'full'}
+                        onChange={(e) =>
+                          update('editorLineNumbers', e.target.value as LineNumbersMode)
+                        }
+                      >
+                        <option value="full">完整行号 (1, 2, 3…)</option>
+                        <option value="sparse">稀疏书页行号 (1, 10, 20… · MarkText 风格)</option>
+                      </select>
+                    </div>
+                  )}
 
                   <div className="ml-setting-row">
                     <span className="ml-setting-label">编辑器等宽字号 ({draft.editorFontSize}px)</span>
@@ -569,15 +602,15 @@ export default function SettingsDialog({
                   <div className="ml-setting-row">
                     <div>
                       <div className="ml-setting-label">新打开文档默认视图模式</div>
-                      <div className="ml-settings-note">双击 .md 文件启动或新建页签时的初始视图</div>
+                      <div className="ml-settings-note">双击 .md 文件启动或新建页签时的初始视图（切换视图时会自动记住最后一次选择）</div>
                     </div>
                     <select
                       value={draft.defaultViewMode}
                       onChange={(e) => update('defaultViewMode', e.target.value as ViewMode)}
                     >
-                      <option value="read">阅读视图 (极速零干扰 · 推荐)</option>
-                      <option value="split">分屏同步预览视图</option>
-                      <option value="edit">纯源码编辑视图</option>
+                      <option value="read">阅读 (极速零干扰 · 推荐)</option>
+                      <option value="split">分屏 (左编右读同步预览)</option>
+                      <option value="edit">编辑 (纯 Markdown 源码)</option>
                     </select>
                   </div>
 
@@ -723,6 +756,42 @@ export default function SettingsDialog({
                     </div>
                   </div>
                   <div className="ml-shortcut-item">
+                    <span>临时放大 / 缩小当前文档字号（阅读 / 编辑）</span>
+                    <div>
+                      <kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>Ctrl</kbd> + <kbd>-</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
+                    <span>还原当前文档默认字号</span>
+                    <div>
+                      <kbd>Ctrl</kbd> + <kbd>0</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
+                    <span>源码编辑：加粗 / 斜体 / 切换注释</span>
+                    <div>
+                      <kbd>Ctrl</kbd> + <kbd>B</kbd> / <kbd>I</kbd> / <kbd>/</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
+                    <span>源码编辑：上移 / 下移当前行</span>
+                    <div>
+                      <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
+                    <span>源码编辑：向上 / 向下复制当前行</span>
+                    <div>
+                      <kbd>Shift</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd> / <kbd>↓</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
+                    <span>源码编辑：删除当前行</span>
+                    <div>
+                      <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>K</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
                     <span>双击阅读区任意段落跳入对应源码行</span>
                     <div>
                       <kbd>鼠标左键双击段落</kbd>
@@ -732,6 +801,18 @@ export default function SettingsDialog({
                     <span>文档内查找关键字</span>
                     <div>
                       <kbd>Ctrl</kbd> + <kbd>F</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
+                    <span>定位到指定行（主题化输入框）</span>
+                    <div>
+                      <kbd>Ctrl</kbd> + <kbd>G</kbd>
+                    </div>
+                  </div>
+                  <div className="ml-shortcut-item">
+                    <span>全文档搜索（已打开文档 + 当前文档同级目录）</span>
+                    <div>
+                      <kbd>Ctrl</kbd> + <kbd>P</kbd>
                     </div>
                   </div>
                   <div className="ml-shortcut-item">

@@ -37,6 +37,7 @@ export interface AppSettings {
   proseFontSize: number; // 6..32 (px)
   proseLineHeight: number; // 1.4..2.1
   showBlockLineBadge: boolean; // 悬停显示源码行号 Lx
+  readerLineNumbers: boolean; // 阅读区渲染文档左侧显示源码行号
   showHeadingAnchor: boolean; // 标题悬停显示 # 锚点复制
   codeBlockLineNumbers: boolean; // 代码块内显示行号
   wrapCodeBlocks: boolean; // 代码块内自动折行
@@ -63,6 +64,10 @@ export interface AppSettings {
   wordWrapInToc: boolean;
   defaultLeftSidebar: boolean;
   defaultRightSidebar: boolean;
+  showDirectoryTree: boolean; // 左侧边栏显示可懒加载目录树
+  multiFileTreeCards: boolean; // 左侧边栏按文件树卡片分卡显示
+  focusActiveInTree: boolean; // 目录树/卡片模式实时聚焦当前文档
+  leftSidebarWidth: number; // 左侧边栏宽度 (160..560 px)
   statsUnit: StatsUnit;
 }
 
@@ -189,6 +194,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   proseFontSize: 12,
   proseLineHeight: 1.75,
   showBlockLineBadge: true,
+  readerLineNumbers: true,
   showHeadingAnchor: true,
   codeBlockLineNumbers: true,
   wrapCodeBlocks: false,
@@ -213,6 +219,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   wordWrapInToc: false,
   defaultLeftSidebar: true,
   defaultRightSidebar: true,
+  showDirectoryTree: false,
+  multiFileTreeCards: false,
+  focusActiveInTree: false,
+  leftSidebarWidth: 240,
   statsUnit: 'words',
 };
 
@@ -252,6 +262,7 @@ export function loadSettings(): AppSettings {
       proseFontSize: clampNumber(parsed.proseFontSize, 6, 32, DEFAULT_SETTINGS.proseFontSize),
       proseLineHeight: clampNumber(parsed.proseLineHeight, 1.4, 2.1, DEFAULT_SETTINGS.proseLineHeight),
       showBlockLineBadge: Boolean(parsed.showBlockLineBadge ?? DEFAULT_SETTINGS.showBlockLineBadge),
+      readerLineNumbers: Boolean(parsed.readerLineNumbers ?? DEFAULT_SETTINGS.readerLineNumbers),
       showHeadingAnchor: Boolean(parsed.showHeadingAnchor ?? DEFAULT_SETTINGS.showHeadingAnchor),
       codeBlockLineNumbers: Boolean(parsed.codeBlockLineNumbers ?? DEFAULT_SETTINGS.codeBlockLineNumbers),
       wrapCodeBlocks: Boolean(parsed.wrapCodeBlocks ?? DEFAULT_SETTINGS.wrapCodeBlocks),
@@ -284,6 +295,15 @@ export function loadSettings(): AppSettings {
       wordWrapInToc: Boolean(parsed.wordWrapInToc ?? DEFAULT_SETTINGS.wordWrapInToc),
       defaultLeftSidebar: Boolean(parsed.defaultLeftSidebar ?? DEFAULT_SETTINGS.defaultLeftSidebar),
       defaultRightSidebar: Boolean(parsed.defaultRightSidebar ?? DEFAULT_SETTINGS.defaultRightSidebar),
+      showDirectoryTree: Boolean(parsed.showDirectoryTree ?? DEFAULT_SETTINGS.showDirectoryTree),
+      multiFileTreeCards: Boolean(parsed.multiFileTreeCards ?? DEFAULT_SETTINGS.multiFileTreeCards),
+      focusActiveInTree: Boolean(parsed.focusActiveInTree ?? DEFAULT_SETTINGS.focusActiveInTree),
+      leftSidebarWidth: clampNumber(
+        parsed.leftSidebarWidth,
+        160,
+        560,
+        DEFAULT_SETTINGS.leftSidebarWidth,
+      ),
       statsUnit: oneOf(
         parsed.statsUnit,
         ['words', 'chars', 'charsWithSpaces', 'paragraphs'],

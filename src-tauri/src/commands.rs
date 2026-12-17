@@ -1,5 +1,6 @@
 use crate::fs_ops::{
-    extract_cli_markdown_path, load_document_from_path, save_document_to_path, DocumentSession,
+    extract_cli_markdown_path, load_document_from_path, save_document_to_path, DirectoryEntry,
+    DocumentSession,
 };
 use crate::markdown::{render_markdown_payload, toggle_task_at_line, RenderedMarkdown};
 use serde::Serialize;
@@ -56,6 +57,12 @@ pub fn startup_document() -> Result<Option<DocumentSession>, String> {
 #[tauri::command]
 pub fn open_markdown_file(path: String) -> Result<DocumentSession, String> {
     load_document_from_path(&path)
+}
+
+/// 懒加载列出指定目录的单层子目录与 Markdown 文件（仅目录不存在等错误返回 Err）。
+#[tauri::command]
+pub fn list_directory_entries(path: String) -> Result<Vec<DirectoryEntry>, String> {
+    crate::fs_ops::list_directory_entries(&path)
 }
 
 /// 在系统文件管理器中打开指定文件所在目录。

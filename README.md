@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/zouv/markleaf/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/release-v0.5.0-orange" alt="release v0.5.0" /></a>
+  <a href="https://github.com/zouv/markleaf/releases/tag/v0.6.0"><img src="https://img.shields.io/badge/release-v0.6.0-orange" alt="release v0.6.0" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20%7C%20macOS%20%7C%20Linux-2f81f7" alt="platform" />
   <a href="https://v2.tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24c8db" alt="Tauri 2" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-stable-b7410e" alt="Rust stable" /></a>
@@ -26,9 +26,10 @@ MarkLeaf 面向长文阅读与轻量编辑场景：双击 `.md` 即可毫秒级�
 
 - **极速首屏**：Rust 在启动阶段直接捕获命令行 / 双击传入的 `.md` 路径，一次性完成编码探测、Markdown 渲染、大纲提取与同级目录扫描，避免多轮 IPC 往返。
 - **印刷级排版**：内置 Paper、GitHub、Sepia、Solarized Light、Night、One Dark、Nord、Catppuccin Mocha 共 8 套亮 / 暗主题，支持 5 档版心行宽、字体预设、代码块行号与折行。
-- **完整 GFM 语法**：表格、任务列表、脚注、数学公式、GitHub Alerts 提示卡片、`==行内高亮==`、标题 `#slug` 锚点复制与代码块一键复制。
+- **完整 GFM 语法**：表格、任务列表、脚注、数学公式、GitHub Alerts 提示卡片、`==行内高亮==`、标题 `#slug` 锚点复制、代码块一键复制与 Mermaid 图表渲染。
 - **无损读写**：自动识别 UTF-8 / UTF-8 BOM / UTF-16LE / UTF-16BE / GBK，保存时按原编码写回；阅读态勾选任务复选框只做行级替换，保留 CRLF / LF 与全部未修改行。
-- **阅读编辑联动**：双击正文段落按 `data-sourcepos` 精准跳入对应源码行；分屏实时预览；支持打字机居中滚动、段落专注模式、自动保存与尾部换行 / EOL 策略。
+- **阅读编辑联动**：双击正文段落按 `data-sourcepos` 精准跳入对应源码行；阅读区与编辑区均支持按文档临时调整字号、显示源码行号；支持打字机居中滚动、段落专注模式、自动保存与尾部换行 / EOL 策略。
+- **源码编辑**：基于 CodeMirror 6 的 Markdown 编辑器，提供实时预览（非光标行隐藏格式符并直接渲染格式，光标行显示原文）、语法高亮、行号与代码折叠、查找替换、撤销重做、自动配对、行操作快捷键与右键菜单。
 - **多页签工作台**：无边框自定义标题栏、页签拖拽排序、中键关闭、页签右键菜单、同目录文件树、右侧大纲、页内查找与多格式复制（富文本 / HTML / Markdown）。
 - **桌面集成**：窗口尺寸记忆、双击窗口四边单向铺满、单窗口模式（双击 `.md` 合并到已运行窗口）、最近打开列表、文档内链接在新页签打开、外部链接交由系统浏览器。
 
@@ -84,8 +85,13 @@ sh manager.sh package --skip-build   # 复用已有构建
 | `Ctrl+N` 或 `Ctrl+T` | 新建草稿页签 |
 | `Ctrl+W` | 关闭当前页签 |
 | `Ctrl+Tab` | 切换页签（`Shift` 反向） |
-| `Ctrl+E` | 切换阅读 / 分屏 / 源码模式 |
+| `Ctrl+E` | 切换阅读 / 分屏 / 编辑模式 |
+| `Ctrl` + `+` / `-` / `0` | 临时调整当前文档字号（阅读 / 编辑） / 还原默认字号 |
+| `Ctrl+B` / `Ctrl+I` / `Ctrl+/` | 源码编辑：加粗 / 斜体 / 切换注释 |
+| `Alt+↑` / `Alt+↓` | 源码编辑：上移 / 下移当前行 |
 | `Ctrl+F` | 页内查找 |
+| `Ctrl+G` | 定位到指定行 |
+| `Ctrl+P` | 全文档搜索（当前打开文档 + 同级目录文档） |
 | `Ctrl+,` | 偏好设置 |
 | `Esc` | 关闭查找 / 图片灯箱 |
 
@@ -127,8 +133,9 @@ sh manager.sh package --skip-build   # 复用已有构建
 |---|---|
 | 桌面壳 / 打包 | Tauri 2、Rust |
 | Markdown 解析 | `comrak`（GFM、Alerts、TaskList、Footnotes、Math、`data-sourcepos`） |
+| 图表 / 编辑 | Mermaid（懒加载渲染）、CodeMirror 6、DOMPurify（SVG 消毒） |
 | 文件与编码 | `encoding_rs`（UTF-8 / BOM / UTF-16 / GBK）、`rfd` 原生文件对话框 |
-| 前端 | React 18、TypeScript、Vite |
+| 前端 | React 18、TypeScript、Vite、CodeMirror 6（源码编辑器） |
 | 测试 | `node:test` 契约测试、`cargo test`、`cargo clippy` |
 
 选型理由与架构权衡见 [`docs/01-技术栈说明.md`](docs/01-技术栈说明.md)。
@@ -142,7 +149,7 @@ src/                        # React 18 + TypeScript 前端
   api.ts                    # 类型化 IPC 封装与浏览器预览降级兜底
   settings.ts               # 偏好设置、主题与排版配置
   styles.css                # 工作台与 8 套 .ml-prose 阅读主题
-  components/               # 标题栏、偏好设置弹窗
+  components/               # 标题栏、偏好设置弹窗、CodeMirror 源码编辑器
   ui/Icon.tsx               # 零依赖 SVG 图标
 src-tauri/                  # Rust 后端与 Tauri 配置
   src/lib.rs                # Tauri Builder 与 IPC 命令注册

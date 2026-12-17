@@ -35,6 +35,7 @@ export interface DocTabSummary {
   filePath: string | null;
   dirty: boolean;
   encoding: string;
+  color?: string;
 }
 
 interface TitleBarProps {
@@ -562,7 +563,12 @@ export default function TitleBar({
                       setTabMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
                     }}
                   >
-                    <Icon name="file" size={13} />
+                    <span
+                      className="ml-tab-file-icon"
+                      style={tab.color ? { color: tab.color } : undefined}
+                    >
+                      <Icon name="file" size={13} />
+                    </span>
                     <span className="ml-tab-name">{tab.fileName}</span>
                     {tab.dirty && <span className="ml-tab-dirty" title="有未保存修改" />}
                     <button

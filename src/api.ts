@@ -31,6 +31,12 @@ export type SiblingFile = {
   active: boolean;
 };
 
+export type DirectoryEntry = {
+  name: string;
+  path: string;
+  isDir: boolean;
+};
+
 export type RenderedMarkdown = {
   html: string;
   toc: TocItem[];
@@ -114,6 +120,14 @@ export function openMarkdownFile(path: string): Promise<DocumentSession> {
     return Promise.reject(new Error('浏览器预览模式下不支持直接读取本地磁盘路径，请使用 sh manager.sh dev。'));
   }
   return invoke<DocumentSession>('open_markdown_file', { path });
+}
+
+/** 懒加载列出单个目录的子目录与 Markdown 文件（不递归）。 */
+export function listDirectoryEntries(path: string): Promise<DirectoryEntry[]> {
+  if (!isTauriRuntime()) {
+    return Promise.resolve([]);
+  }
+  return invoke<DirectoryEntry[]>('list_directory_entries', { path });
 }
 
 export function openFileDirectory(path: string): Promise<void> {

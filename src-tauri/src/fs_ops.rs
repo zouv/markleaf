@@ -12,6 +12,14 @@ pub struct SiblingFile {
     pub active: bool,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentSession {
@@ -131,6 +139,58 @@ pub fn list_sibling_markdown_files(file_path: &Path) -> Vec<SiblingFile> {
 
     siblings.sort_by_key(|a| a.name.to_lowercase());
     siblings
+}
+
+/// 列出指定目录的单层内容（子目录 + Markdown 文本文件），供左侧目录树按需懒加载。
+/// 不递归读取子目录，也不跟随符号链接目录；单个条目读取失败时跳过该条目。
+pub fn list_directory_entries(raw_path: &str) -> Result<Vec<DirectoryEntry>, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("目录路径不能为空".to_string());
+    }
+    let path_str = trimmed.strip_prefix("file:///").unwrap_or(trimmed);
+    let candidate = PathBuf::from(path_str);
+    if !candidate.exists() || !candidate.is_dir() {
+        return Err(format!("目录不存在或不是文件夹：{trimmed}"));
+    }
+    let canonical = fs::canonicalize(&candidate).unwrap_or(candidate);
+    let entries =
+        fs::read_dir(&canonical).map_err(|err| format!("无法读取目录 {trimmed}：{err}"))?;
+    let mut result = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let p = entry.path();
+        let is_dir = file_type.is_dir();
+        if !is_dir && !(file_type.is_file() && is_markdown_extension(&p)) {
+            continue;
+        }
+        let name = p
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let canonical_entry = fs::canonicalize(&p).unwrap_or(p);
+        result.push(DirectoryEntry {
+            name,
+            path: normalize_display_path(&canonical_entry),
+            is_dir,
+        });
+    }
+    result.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.path.cmp(&b.path))
+    });
+    Ok(result)
 }
 
 pub fn load_document_from_path(raw_path: &str) -> Result<DocumentSession, String> {
@@ -324,6 +384,35 @@ mod tests {
         assert!(open_external_url("").is_err());
         assert!(open_external_url("file:///etc/passwd").is_err());
         assert!(open_external_url("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn lists_directory_entries_lazily_filtered_and_sorted() {
+        let dir = std::env::temp_dir().join(format!("markleaf-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("sub-b")).expect("create sub-b");
+        fs::create_dir_all(dir.join("sub-a")).expect("create sub-a");
+        fs::write(dir.join("note.md"), "# note").expect("write md");
+        fs::write(dir.join("plain.txt"), "text").expect("write txt");
+        fs::write(dir.join("image.png"), "bin").expect("write png");
+
+        let entries = list_directory_entries(&dir.to_string_lossy()).expect("list dir");
+        let names: Vec<(String, bool)> = entries
+            .iter()
+            .map(|entry| (entry.name.clone(), entry.is_dir))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("sub-a".to_string(), true),
+                ("sub-b".to_string(), true),
+                ("note.md".to_string(), false),
+                ("plain.txt".to_string(), false),
+            ]
+        );
+        assert!(list_directory_entries("").is_err());
+        assert!(list_directory_entries(&dir.join("missing").to_string_lossy()).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
